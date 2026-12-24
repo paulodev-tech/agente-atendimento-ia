@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agente de Atendimento com IA — demonstração</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#14213d}
+  input,textarea,button{width:100%;padding:.7rem;margin:.3rem 0;border:1px solid #ccc;border-radius:8px;font:inherit}
+  button{background:#14213d;color:#fff;cursor:pointer}
+  .card{border:1px solid #e5e5e5;border-radius:10px;padding:1rem;margin:.6rem 0}
+  .tag{display:inline-block;background:#eef2ff;border-radius:20px;padding:.15rem .6rem;font-size:.85rem;margin-right:.3rem}
+</style>
+</head>
+<body>
+<h1>Agente de Atendimento com IA</h1>
+<p>Demonstração: envie uma mensagem de cliente e veja a classificação, o status e a resposta sugerida. Dados de exemplo, nada é enviado para fora.</p>
+<input id="cliente" placeholder="Nome do cliente" value="Maria Silva">
+<textarea id="texto" rows="3" placeholder="Mensagem do cliente">Oi, quero agendar um horário amanhã às 14h</textarea>
+<button id="enviar">Processar mensagem</button>
+<div id="resultado"></div>
+<h2>Relatório</h2>
+<pre id="relatorio">—</pre>
+<script>
+async function atualizarRelatorio(){
+  const r = await fetch('/api/relatorio'); const j = await r.json();
+  document.getElementById('relatorio').textContent = JSON.stringify(j,null,2);
+}
+document.getElementById('enviar').onclick = async () => {
+  const cliente = document.getElementById('cliente').value;
+  const texto = document.getElementById('texto').value;
+  const r = await fetch('/api/mensagens',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cliente,texto})});
+  const a = await r.json();
+  document.getElementById('resultado').innerHTML =
+    '<div class="card"><span class="tag">'+a.intencao+'</span><span class="tag">'+a.status+'</span>'+
+    '<span class="tag">fonte: '+a.fonte+'</span><p><strong>Resposta sugerida:</strong> '+a.respostaSugerida+'</p></div>';
+  atualizarRelatorio();
+};
+atualizarRelatorio();
+</script>
+</body>
+</html>
