@@ -2,8 +2,18 @@ import { Atendimento, Classificacao, MensagemRecebida, Relatorio } from "../type
 import { classificar } from "./classificadorService";
 import { atendimentoRepository } from "../repositories/atendimentoRepository";
 
+/** Abaixo deste limiar o agente não entendeu a mensagem: quem responde é humano. */
+export const CONFIANCA_MINIMA = 0.5;
+
 export function respostaPara(classificacao: Classificacao, cliente: string): { status: Atendimento["status"]; resposta: string } {
   const nome = cliente.split(" ")[0];
+  if (classificacao.confianca < CONFIANCA_MINIMA) {
+    // Confiança baixa: o robô não chuta resposta, escala para a equipe.
+    return {
+      status: "escalado_humano",
+      resposta: `Olá, ${nome}! Recebi sua mensagem e já passei para nossa equipe, que te responde em seguida.`,
+    };
+  }
   switch (classificacao.intencao) {
     case "agendamento":
       return {
