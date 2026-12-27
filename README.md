@@ -10,6 +10,7 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Extração de horário da mensagem (ex.: "amanhã às 14h30")
 - Resposta sugerida por intenção, com nome do cliente
 - Reclamação **nunca** é resolvida sozinha: é escalada para atendimento humano
+- Mensagem que o classificador não entende (confiança abaixo de 0,5) também escala para humano, em vez de o robô responder no chute
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
 - Painel web de demonstração em `/`
 
