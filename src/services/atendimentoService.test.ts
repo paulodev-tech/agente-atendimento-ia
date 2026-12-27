@@ -36,6 +36,20 @@ test("reclamação é escalada para humano", () => {
   assert.equal(r.status, "escalado_humano");
 });
 
+test("confiança baixa escala para humano em vez de responder no chute", async () => {
+  const r = respostaPara({ intencao: "outro", confianca: 0.3, fonte: "regras" }, "Maria Silva");
+  assert.equal(r.status, "escalado_humano");
+  atendimentoRepository.limpar();
+  const a = await processarMensagem({ cliente: "Maria Silva", texto: "Bom dia!" });
+  assert.equal(a.status, "escalado_humano");
+  assert.equal(gerarRelatorio(atendimentoRepository.listar()).aguardandoHumano, 1);
+});
+
+test("confiança alta não escala: outro confirmado segue aguardando resposta", () => {
+  const r = respostaPara({ intencao: "outro", confianca: 0.9, fonte: "ia" }, "Maria Silva");
+  assert.equal(r.status, "aguardando_resposta");
+});
+
 test("processa mensagem de ponta a ponta e gera relatório", async () => {
   atendimentoRepository.limpar();
   const a = await processarMensagem({ cliente: "Maria Silva", texto: "Quero agendar às 9h" });
