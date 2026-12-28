@@ -11,6 +11,7 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Resposta sugerida por intenção, com nome do cliente
 - Reclamação **nunca** é resolvida sozinha: é escalada para atendimento humano
 - Mensagem que o classificador não entende (confiança abaixo de 0,5) também escala para humano, em vez de o robô responder no chute
+- Cumprimento isolado ("bom dia", "olá") **não** escala: o agente responde curto e puxa o assunto ("Como posso ajudar?"), porque no WhatsApp quase toda conversa começa só com a saudação
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
 - Painel web de demonstração em `/`
 
