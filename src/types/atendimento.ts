@@ -4,6 +4,7 @@ export type Intencao =
   | "cancelamento"
   | "preco"
   | "reclamacao"
+  | "cumprimento"
   | "outro";
 
 export interface MensagemRecebida {
