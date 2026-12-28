@@ -17,12 +17,21 @@ export function extrairHorario(texto: string): string | undefined {
   return `${hora}:${minuto}`;
 }
 
+// Cumprimento isolado ("bom dia", "olá") não é mensagem não entendida:
+// no WhatsApp quase toda conversa começa assim. Ele só vale quando não há
+// outra intenção na mesma mensagem ("bom dia, quero agendar" é agendamento).
+const CUMPRIMENTO_ISOLADO =
+  /^(bom dia|boa tarde|boa noite|olá|ola|oi|opa|e aí|e ai|hey|hello)[\s!.,]*$/;
+
 export function classificarPorRegras(texto: string): Classificacao {
-  const t = texto.toLowerCase();
+  const t = texto.toLowerCase().trim();
   let melhor: { intencao: Intencao; pontos: number } = { intencao: "outro", pontos: 0 };
   for (const regra of REGRAS) {
     const pontos = regra.termos.filter((termo) => t.includes(termo)).length;
     if (pontos > melhor.pontos) melhor = { intencao: regra.intencao, pontos };
+  }
+  if (melhor.pontos === 0 && CUMPRIMENTO_ISOLADO.test(t)) {
+    return { intencao: "cumprimento", confianca: 0.95, fonte: "regras" };
   }
   return {
     intencao: melhor.intencao,
@@ -43,7 +52,8 @@ export async function classificar(texto: string): Promise<Classificacao> {
   try {
     const prompt =
       "Classifique a intenção da mensagem de um cliente em uma destas categorias: " +
-      "agendamento, confirmacao, cancelamento, preco, reclamacao, outro. " +
+      "agendamento, confirmacao, cancelamento, preco, reclamacao, cumprimento, outro. " +
+      "Cumprimento é só a saudação isolada, sem outro pedido na mensagem. " +
       `Responda só com a categoria. Mensagem: "${texto}"`;
     let resposta = "";
     if (openai) {
@@ -73,7 +83,7 @@ export async function classificar(texto: string): Promise<Classificacao> {
       resposta = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
     }
     const intencao = resposta.trim().toLowerCase() as Intencao;
-    const validas: Intencao[] = ["agendamento", "confirmacao", "cancelamento", "preco", "reclamacao", "outro"];
+    const validas: Intencao[] = ["agendamento", "confirmacao", "cancelamento", "preco", "reclamacao", "cumprimento", "outro"];
     if (!validas.includes(intencao)) return classificarPorRegras(texto);
     return { intencao, confianca: 0.9, fonte: "ia", horarioSugerido: extrairHorario(texto) };
   } catch {

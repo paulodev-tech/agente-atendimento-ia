@@ -23,7 +23,22 @@ test("classifica preço, confirmação e reclamação", () => {
 });
 
 test("mensagem sem intenção clara cai em outro", () => {
-  assert.equal(classificarPorRegras("Bom dia!").intencao, "outro");
+  assert.equal(classificarPorRegras("asdf qwer").intencao, "outro");
+});
+
+test("cumprimento isolado não escala: responde curto e puxa o assunto", async () => {
+  assert.equal(classificarPorRegras("Bom dia!").intencao, "cumprimento");
+  assert.equal(classificarPorRegras("olá").intencao, "cumprimento");
+  atendimentoRepository.limpar();
+  const a = await processarMensagem({ cliente: "Maria Silva", texto: "Bom dia!" });
+  assert.equal(a.status, "aguardando_resposta");
+  assert.match(a.respostaSugerida, /Como posso ajudar\?/);
+  assert.equal(gerarRelatorio(atendimentoRepository.listar()).aguardandoHumano, 0);
+});
+
+test("cumprimento com pedido vale pelo pedido, não pela saudação", () => {
+  assert.equal(classificarPorRegras("Bom dia, quero agendar às 9h").intencao, "agendamento");
+  assert.equal(classificarPorRegras("Boa tarde, tive um problema").intencao, "reclamacao");
 });
 
 test("extrairHorario ignora horário inválido", () => {
@@ -40,7 +55,7 @@ test("confiança baixa escala para humano em vez de responder no chute", async (
   const r = respostaPara({ intencao: "outro", confianca: 0.3, fonte: "regras" }, "Maria Silva");
   assert.equal(r.status, "escalado_humano");
   atendimentoRepository.limpar();
-  const a = await processarMensagem({ cliente: "Maria Silva", texto: "Bom dia!" });
+  const a = await processarMensagem({ cliente: "Maria Silva", texto: "asdf qwer" });
   assert.equal(a.status, "escalado_humano");
   assert.equal(gerarRelatorio(atendimentoRepository.listar()).aguardandoHumano, 1);
 });

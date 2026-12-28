@@ -28,6 +28,11 @@ export function respostaPara(classificacao: Classificacao, cliente: string): { s
       return { status: "cancelado", resposta: `Sem problema, ${nome}, cancelei por aqui. Quando quiser remarcar, é só chamar.` };
     case "preco":
       return { status: "aguardando_resposta", resposta: `Olá, ${nome}! Já te passo os valores. Me conta rapidinho o que você precisa?` };
+    case "cumprimento":
+      // Saudação isolada não escala: responde curto e puxa o assunto,
+      // pra pessoa dizer o que quer. Escalação fica pra não entendido
+      // e pra reclamação.
+      return { status: "aguardando_resposta", resposta: `Olá, ${nome}! Como posso ajudar?` };
     case "reclamacao":
       // Reclamação nunca é resolvida sozinha pelo robô: escala para humano.
       return { status: "escalado_humano", resposta: `Sinto muito pelo transtorno, ${nome}. Já passei seu caso para nossa equipe, que te responde em seguida.` };
@@ -59,7 +64,7 @@ export async function processarMensagem(mensagem: MensagemRecebida): Promise<Ate
 
 export function gerarRelatorio(atendimentos: Atendimento[]): Relatorio {
   const porIntencao: Relatorio["porIntencao"] = {
-    agendamento: 0, confirmacao: 0, cancelamento: 0, preco: 0, reclamacao: 0, outro: 0,
+    agendamento: 0, confirmacao: 0, cancelamento: 0, preco: 0, reclamacao: 0, cumprimento: 0, outro: 0,
   };
   const porStatus: Record<string, number> = {};
   for (const a of atendimentos) {
