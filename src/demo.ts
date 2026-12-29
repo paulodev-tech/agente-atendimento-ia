@@ -9,13 +9,15 @@ import path from "path";
  * o agente responde com nome, serviços e horários do negócio.
  */
 // Mesma ordem do roteiro de demonstração: cumprimento, preço, agendamento
-// sem horário, agendamento com horário, confirmação, cancelamento,
+// sem horário, agendamento com horário, pedido fora do expediente (não
+// confirma, informa o funcionamento do dia), confirmação, cancelamento,
 // reclamação e pergunta fora do escopo (escala para humano).
 const exemplos = [
   { cliente: "Maria Silva", texto: "Bom dia!" },
   { cliente: "Carlos Lima", texto: "Quanto custa o corte + barba?" },
   { cliente: "Ana Costa", texto: "Quero marcar um corte essa semana" },
   { cliente: "Maria Silva", texto: "Oi, quero agendar um horário amanhã às 14h" },
+  { cliente: "Carlos Lima", texto: "Quero agendar sábado às 20h" },
   { cliente: "João Pedro", texto: "Confirmo, estarei aí" },
   { cliente: "Ana Costa", texto: "Preciso cancelar meu horário de amanhã" },
   { cliente: "Fernanda Reis", texto: "Tive um problema, atrasou tudo hoje" },
