@@ -1,8 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classificarPorRegras, extrairHorario } from "./classificadorService";
+import { classificarPorRegras, extrairDiaSemana, extrairHorario } from "./classificadorService";
 import { processarMensagem, gerarRelatorio, respostaPara } from "./atendimentoService";
 import { atendimentoRepository } from "../repositories/atendimentoRepository";
+import { validarConfiguracao } from "../config/empresa";
+
+// Expediente da empresa fictícia dos testes de horário: domingo fechado.
+const barbearia = validarConfiguracao({
+  nome: "Barbearia Exemplo",
+  horarios: "seg a sex, das 9h às 19h; sáb, das 8h às 17h",
+  servicos: [{ nome: "Corte", preco: 40 }],
+});
+const QUARTA = new Date(2026, 11, 30); // 30/12/2026 é quarta-feira
+const SABADO = new Date(2027, 0, 2); // 02/01/2027 é sábado
 
 test("classifica agendamento e extrai horário", () => {
   const c = classificarPorRegras("Quero agendar amanhã às 14h30");
@@ -79,4 +89,124 @@ test("processa mensagem de ponta a ponta e gera relatório", async () => {
 
 test("rejeita mensagem vazia", async () => {
   await assert.rejects(() => processarMensagem({ cliente: "", texto: "" }));
+});
+
+test("extrai o dia pedido: nomeado, hoje, amanhã e depois de amanhã", () => {
+  assert.deepEqual(extrairDiaSemana("quero agendar sábado às 10h", QUARTA), {
+    diaSemana: 6,
+    rotulo: "sábado",
+  });
+  assert.equal(extrairDiaSemana("pode ser segunda-feira às 9h", QUARTA)?.diaSemana, 1);
+  assert.deepEqual(extrairDiaSemana("amanhã às 20h", QUARTA), { diaSemana: 4, rotulo: "amanhã" });
+  assert.deepEqual(extrairDiaSemana("hoje às 15h", QUARTA), { diaSemana: 3, rotulo: "hoje" });
+  // "depois de amanhã" não pode cair no "amanhã" de dentro da frase.
+  assert.deepEqual(extrairDiaSemana("depois de amanhã às 10h", QUARTA), {
+    diaSemana: 5,
+    rotulo: "depois de amanhã",
+  });
+  assert.equal(extrairDiaSemana("quero agendar às 10h", QUARTA), undefined);
+});
+
+test("horário dentro do expediente confirma o agendamento", async () => {
+  atendimentoRepository.limpar();
+  const sabado = await processarMensagem(
+    { cliente: "Maria Silva", texto: "Quero agendar sábado às 10h" },
+    barbearia,
+    { agora: QUARTA }
+  );
+  assert.equal(sabado.status, "agendado");
+  assert.match(sabado.respostaSugerida, /10:00/);
+
+  const amanha = await processarMensagem(
+    { cliente: "Maria Silva", texto: "Quero agendar amanhã às 14h" },
+    barbearia,
+    { agora: QUARTA }
+  );
+  assert.equal(amanha.status, "agendado");
+});
+
+test("horário fora do expediente não confirma: informa o funcionamento do dia e pede outro", async () => {
+  atendimentoRepository.limpar();
+  const a = await processarMensagem(
+    { cliente: "Maria Silva", texto: "Quero agendar amanhã às 20h" },
+    barbearia,
+    { agora: QUARTA }
+  );
+  assert.equal(a.status, "aguardando_resposta");
+  assert.match(a.respostaSugerida, /Às 20:00 fica fora do nosso expediente/);
+  assert.match(a.respostaSugerida, /amanhã \(quinta-feira\) atendemos das 9h às 19h/);
+  assert.match(a.respostaSugerida, /outro dia ou horário/);
+  assert.doesNotMatch(a.respostaSugerida, /Agendei/);
+});
+
+test("dia fechado é tratado: domingo não confirma e a resposta diz que não abre", async () => {
+  atendimentoRepository.limpar();
+  const domingo = await processarMensagem(
+    { cliente: "João Pedro", texto: "Quero agendar domingo às 10h" },
+    barbearia,
+    { agora: QUARTA }
+  );
+  assert.equal(domingo.status, "aguardando_resposta");
+  assert.match(domingo.respostaSugerida, /no domingo não abrimos/);
+
+  // Amanhã de sábado é domingo: o rótulo do cliente aparece na resposta.
+  const amanha = await processarMensagem(
+    { cliente: "João Pedro", texto: "Quero agendar amanhã às 10h" },
+    barbearia,
+    { agora: SABADO }
+  );
+  assert.equal(amanha.status, "aguardando_resposta");
+  assert.match(amanha.respostaSugerida, /amanhã \(domingo\) não abrimos/);
+});
+
+test("limites do expediente: abertura vale, fechamento não", () => {
+  const pedido = (horarioSugerido: string) =>
+    respostaPara(
+      { intencao: "agendamento", confianca: 0.9, fonte: "regras", horarioSugerido, diaSemanaSugerido: 1, rotuloDiaSugerido: "segunda-feira" },
+      "Maria Silva",
+      barbearia
+    );
+  assert.equal(pedido("09:00").status, "agendado");
+  assert.equal(pedido("18:59").status, "agendado");
+  const fechamento = pedido("19:00");
+  assert.equal(fechamento.status, "aguardando_resposta");
+  assert.match(fechamento.resposta, /na segunda-feira atendemos das 9h às 19h/);
+  assert.equal(pedido("08:59").status, "aguardando_resposta");
+});
+
+test("sem dia na mensagem, só barra horário fora de todos os dias", async () => {
+  atendimentoRepository.limpar();
+  const dentro = await processarMensagem(
+    { cliente: "Ana Costa", texto: "Quero agendar às 10h" },
+    barbearia,
+    { agora: QUARTA }
+  );
+  assert.equal(dentro.status, "agendado");
+
+  const fora = await processarMensagem(
+    { cliente: "Ana Costa", texto: "Quero agendar às 23h" },
+    barbearia,
+    { agora: QUARTA }
+  );
+  assert.equal(fora.status, "aguardando_resposta");
+  assert.match(fora.respostaSugerida, /atendemos seg a sex, das 9h às 19h; sáb, das 8h às 17h/);
+});
+
+test("sem horários configurados (ou texto não interpretável), confirma como antes", async () => {
+  atendimentoRepository.limpar();
+  const semHorarios = validarConfiguracao({ nome: "Oficina Exemplo" });
+  const a = await processarMensagem(
+    { cliente: "Maria Silva", texto: "Quero agendar sábado às 23h" },
+    semHorarios,
+    { agora: QUARTA }
+  );
+  assert.equal(a.status, "agendado");
+
+  const textoLivre = validarConfiguracao({ nome: "Oficina Exemplo", horarios: "horário comercial" });
+  const b = await processarMensagem(
+    { cliente: "Maria Silva", texto: "Quero agendar sábado às 23h" },
+    textoLivre,
+    { agora: QUARTA }
+  );
+  assert.equal(b.status, "agendado");
 });

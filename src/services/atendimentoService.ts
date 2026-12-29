@@ -7,7 +7,10 @@ import {
   CONFIGURACAO_PADRAO,
   ConfiguracaoEmpresa,
   configuracaoAtual,
+  formatarHora,
+  interpretarHorarios,
   listarServicos,
+  NOMES_DIA_SEMANA,
 } from "../config/empresa";
 
 /** Abaixo deste limiar o agente não entendeu a mensagem: quem responde é humano. */
@@ -18,6 +21,8 @@ const MENSAGENS_PADRAO: Record<ChaveMensagem, string> = {
   cumprimento: "Olá, {nome}! Como posso ajudar?",
   agendamentoComHorario: "Olá, {nome}! Agendei para as {horario}. Se precisar mudar, é só avisar.",
   agendamentoSemHorario: "Olá, {nome}! Posso agendar sim. Qual dia e horário você prefere?",
+  agendamentoForaDoHorario:
+    "Olá, {nome}! Às {horario} fica fora do nosso expediente: {funcionamento}. Pode me passar outro dia ou horário?",
   confirmacao: "Perfeito, {nome}, confirmado! Te esperamos.",
   cancelamento: "Sem problema, {nome}, cancelei por aqui. Quando quiser remarcar, é só chamar.",
   preco: "Olá, {nome}! Já te passo os valores. Me conta rapidinho o que você precisa?",
@@ -28,18 +33,55 @@ const MENSAGENS_PADRAO: Record<ChaveMensagem, string> = {
   outro: "Olá, {nome}! Recebi sua mensagem e já te respondo.",
 };
 
+const PREPOSICAO_DIA = ["no", "na", "na", "na", "na", "na", "no"];
+
+/**
+ * Confere o horário pedido contra o funcionamento configurado da empresa.
+ * Dentro do expediente (ou sem grade interpretável) devolve `undefined` e o
+ * agendamento segue; fora, devolve a frase do funcionamento daquele dia
+ * ("no sábado atendemos das 8h às 17h", "amanhã (domingo) não abrimos") para
+ * a resposta pedir outro horário sem confirmar fora do expediente.
+ * Horário de abertura vale; o de fechamento, não (começaria na hora de fechar).
+ * Sem dia na mensagem, só barra horário fora de todos os dias da grade.
+ */
+function funcionamentoForaDoPedido(
+  classificacao: Classificacao,
+  config: ConfiguracaoEmpresa
+): string | undefined {
+  const semana = interpretarHorarios(config.horarios);
+  if (!semana || !classificacao.horarioSugerido) return undefined;
+  const [hora, minuto] = classificacao.horarioSugerido.split(":").map(Number);
+  const pedido = hora * 60 + minuto;
+  const dentro = (faixa: (typeof semana)[number]): boolean =>
+    faixa !== null && pedido >= faixa.abreMinutos && pedido < faixa.fechaMinutos;
+
+  const dia = classificacao.diaSemanaSugerido;
+  if (dia === undefined) {
+    return semana.some(dentro) ? undefined : `atendemos ${config.horarios}`;
+  }
+  const faixa = semana[dia];
+  if (dentro(faixa)) return undefined;
+  const nomeDia = NOMES_DIA_SEMANA[dia];
+  const rotulo = classificacao.rotuloDiaSugerido;
+  const referencia =
+    rotulo && rotulo !== nomeDia ? `${rotulo} (${nomeDia})` : `${PREPOSICAO_DIA[dia]} ${nomeDia}`;
+  if (!faixa) return `${referencia} não abrimos`;
+  return `${referencia} atendemos das ${formatarHora(faixa.abreMinutos)} às ${formatarHora(faixa.fechaMinutos)}`;
+}
+
 export function respostaPara(
   classificacao: Classificacao,
   cliente: string,
   config: ConfiguracaoEmpresa = CONFIGURACAO_PADRAO
 ): { status: Atendimento["status"]; resposta: string } {
   const nome = cliente.split(" ")[0];
-  const texto = (chave: ChaveMensagem, padraoExtra?: string): string =>
+  const texto = (chave: ChaveMensagem, padraoExtra?: string, funcionamento?: string): string =>
     aplicarModelo(config.mensagens[chave] ?? padraoExtra ?? MENSAGENS_PADRAO[chave], {
       nome,
       empresa: config.nome,
       horario: classificacao.horarioSugerido,
       horarios: config.horarios,
+      funcionamento: funcionamento ?? config.horarios,
       servicos: listarServicos(config),
     });
 
@@ -50,6 +92,15 @@ export function respostaPara(
   switch (classificacao.intencao) {
     case "agendamento":
       if (classificacao.horarioSugerido) {
+        // Horário fora do expediente não confirma: informa o funcionamento
+        // daquele dia e pede outro, em vez de agendar com a empresa fechada.
+        const funcionamento = funcionamentoForaDoPedido(classificacao, config);
+        if (funcionamento !== undefined) {
+          return {
+            status: "aguardando_resposta",
+            resposta: texto("agendamentoForaDoHorario", undefined, funcionamento),
+          };
+        }
         return { status: "agendado", resposta: texto("agendamentoComHorario") };
       }
       // Sem horário na mensagem, cita o funcionamento da empresa se ela configurou.
@@ -99,12 +150,15 @@ export function respostaPara(
 
 export async function processarMensagem(
   mensagem: MensagemRecebida,
-  config: ConfiguracaoEmpresa = configuracaoAtual()
+  config: ConfiguracaoEmpresa = configuracaoAtual(),
+  // `agora` é a referência para "hoje"/"amanhã"; injetável para teste e demo
+  // determinísticos, no uso real é o relógio do servidor.
+  opcoes: { agora?: Date } = {}
 ): Promise<Atendimento> {
   if (!mensagem.cliente?.trim() || !mensagem.texto?.trim()) {
     throw new Error("cliente e texto são obrigatórios");
   }
-  const classificacao = await classificar(mensagem.texto);
+  const classificacao = await classificar(mensagem.texto, opcoes.agora);
   const { status, resposta } = respostaPara(classificacao, mensagem.cliente, config);
   const atendimento: Atendimento = {
     id: `atd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
