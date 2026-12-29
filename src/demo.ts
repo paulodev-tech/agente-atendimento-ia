@@ -8,13 +8,18 @@ import path from "path";
  * empresa fictícia configurada (`empresa.exemplo.json`) para mostrar como
  * o agente responde com nome, serviços e horários do negócio.
  */
+// Mesma ordem do roteiro de demonstração: cumprimento, preço, agendamento
+// sem horário, agendamento com horário, confirmação, cancelamento,
+// reclamação e pergunta fora do escopo (escala para humano).
 const exemplos = [
   { cliente: "Maria Silva", texto: "Bom dia!" },
+  { cliente: "Carlos Lima", texto: "Quanto custa o corte + barba?" },
+  { cliente: "Ana Costa", texto: "Quero marcar um corte essa semana" },
   { cliente: "Maria Silva", texto: "Oi, quero agendar um horário amanhã às 14h" },
   { cliente: "João Pedro", texto: "Confirmo, estarei aí" },
-  { cliente: "Ana Costa", texto: "Preciso cancelar, não vou conseguir ir" },
-  { cliente: "Carlos Lima", texto: "Quanto custa o serviço?" },
+  { cliente: "Ana Costa", texto: "Preciso cancelar meu horário de amanhã" },
   { cliente: "Fernanda Reis", texto: "Tive um problema, atrasou tudo hoje" },
+  { cliente: "Roberto Alves", texto: "Vocês têm estacionamento aí perto?" },
 ];
 
 async function main(): Promise<void> {
