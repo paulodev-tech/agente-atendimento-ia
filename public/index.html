@@ -15,6 +15,7 @@
 <body>
 <h1>Agente de Atendimento com IA</h1>
 <p>Demonstração: envie uma mensagem de cliente e veja a classificação, o status e a resposta sugerida. Dados de exemplo, nada é enviado para fora.</p>
+<p id="empresa"></p>
 <input id="cliente" placeholder="Nome do cliente" value="Maria Silva">
 <textarea id="texto" rows="3" placeholder="Mensagem do cliente">Oi, quero agendar um horário amanhã às 14h</textarea>
 <button id="enviar">Processar mensagem</button>
@@ -37,6 +38,14 @@ document.getElementById('enviar').onclick = async () => {
   atualizarRelatorio();
 };
 atualizarRelatorio();
+fetch('/api/empresa').then(r => r.json()).then(e => {
+  if (!e.nome) return;
+  const servicos = e.servicos.map(s => s.nome + (s.preco != null ? ' — R$ ' + s.preco.toFixed(2).replace('.', ',') : '')).join(' · ');
+  document.getElementById('empresa').innerHTML =
+    '<strong>Empresa configurada:</strong> ' + e.nome +
+    (e.horarios ? ' (' + e.horarios + ')' : '') +
+    (servicos ? '<br><strong>Serviços:</strong> ' + servicos : '');
+}).catch(() => {});
 </script>
 </body>
 </html>
