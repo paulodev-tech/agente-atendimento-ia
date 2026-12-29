@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { processarMensagem, gerarRelatorio } from "../services/atendimentoService";
 import { atendimentoRepository } from "../repositories/atendimentoRepository";
+import { configuracaoAtual } from "../config/empresa";
 
 export async function receberMensagem(req: Request, res: Response): Promise<void> {
   try {
@@ -17,4 +18,10 @@ export function listarAtendimentos(_req: Request, res: Response): void {
 
 export function relatorio(_req: Request, res: Response): void {
   res.json(gerarRelatorio(atendimentoRepository.listar()));
+}
+
+/** Dados públicos da empresa configurada (nome, horários, serviços) para o painel. */
+export function empresa(_req: Request, res: Response): void {
+  const { nome, horarios, servicos } = configuracaoAtual();
+  res.json({ nome, horarios: horarios ?? null, servicos });
 }
