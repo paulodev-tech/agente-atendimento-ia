@@ -3,3 +3,5 @@ dist
 .env
 data/
 *.log
+# configuração real do cliente (o exemplo versionado é empresa.exemplo.json)
+empresa.json
