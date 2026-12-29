@@ -18,6 +18,10 @@ export interface Classificacao {
   confianca: number; // 0 a 1
   fonte: "regras" | "ia";
   horarioSugerido?: string;
+  /** Dia da semana pedido (0 = domingo ... 6 = sábado), quando a mensagem cita um dia. */
+  diaSemanaSugerido?: number;
+  /** Como o cliente chamou o dia ("amanhã", "sábado"), para a resposta falar igual. */
+  rotuloDiaSugerido?: string;
 }
 
 export interface Atendimento {
