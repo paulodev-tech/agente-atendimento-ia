@@ -20,6 +20,7 @@ export type ChaveMensagem =
   | "cumprimento"
   | "agendamentoComHorario"
   | "agendamentoSemHorario"
+  | "agendamentoForaDoHorario"
   | "confirmacao"
   | "cancelamento"
   | "preco"
@@ -31,7 +32,7 @@ export interface ConfiguracaoEmpresa {
   nome: string;
   horarios?: string;
   servicos: Servico[];
-  /** Textos personalizados; o que faltar usa o padrão. Placeholders: {nome}, {empresa}, {horario}, {horarios}, {servicos}. */
+  /** Textos personalizados; o que faltar usa o padrão. Placeholders: {nome}, {empresa}, {horario}, {horarios}, {funcionamento}, {servicos}. */
   mensagens: Partial<Record<ChaveMensagem, string>>;
 }
 
@@ -39,6 +40,7 @@ const CHAVES_MENSAGEM: ChaveMensagem[] = [
   "cumprimento",
   "agendamentoComHorario",
   "agendamentoSemHorario",
+  "agendamentoForaDoHorario",
   "confirmacao",
   "cancelamento",
   "preco",
@@ -156,17 +158,138 @@ export function listarServicos(config: ConfiguracaoEmpresa): string {
     .join("; ");
 }
 
-/** Troca os placeholders {nome}, {empresa}, {horario}, {horarios} e {servicos} do texto. */
+/** Troca os placeholders {nome}, {empresa}, {horario}, {horarios}, {funcionamento} e {servicos} do texto. */
 export function aplicarModelo(
   modelo: string,
-  variaveis: { nome: string; empresa: string; horario?: string; horarios?: string; servicos?: string }
+  variaveis: {
+    nome: string;
+    empresa: string;
+    horario?: string;
+    horarios?: string;
+    funcionamento?: string;
+    servicos?: string;
+  }
 ): string {
   return modelo
     .replaceAll("{nome}", variaveis.nome)
     .replaceAll("{empresa}", variaveis.empresa)
     .replaceAll("{horario}", variaveis.horario ?? "")
     .replaceAll("{horarios}", variaveis.horarios ?? "")
+    .replaceAll("{funcionamento}", variaveis.funcionamento ?? "")
     .replaceAll("{servicos}", variaveis.servicos ?? "")
     .replace(/\s{2,}/g, " ")
     .trim();
+}
+
+/** Nomes dos dias da semana, índice 0 = domingo (igual ao `getDay()` do Date). */
+export const NOMES_DIA_SEMANA = [
+  "domingo",
+  "segunda-feira",
+  "terça-feira",
+  "quarta-feira",
+  "quinta-feira",
+  "sexta-feira",
+  "sábado",
+];
+
+/** Faixa de atendimento de um dia, em minutos desde a meia-noite. */
+export interface FaixaFuncionamento {
+  abreMinutos: number;
+  fechaMinutos: number;
+}
+
+/** Grade da semana: índice 0 = domingo ... 6 = sábado; `null` = fechado naquele dia. */
+export type FuncionamentoSemanal = Array<FaixaFuncionamento | null>;
+
+const DIA_POR_TOKEN: Record<string, number> = {
+  dom: 0,
+  domingo: 0,
+  seg: 1,
+  segunda: 1,
+  ter: 2,
+  "terça": 2,
+  terca: 2,
+  qua: 3,
+  quarta: 3,
+  qui: 4,
+  quinta: 4,
+  sex: 5,
+  sexta: 5,
+  sab: 6,
+  "sáb": 6,
+  sabado: 6,
+  "sábado": 6,
+};
+
+/** Palavras que podem aparecer antes da faixa sem indicar dia ("das 8h às 18h" = todo dia). */
+const PALAVRAS_SEM_DIA = new Set(["das", "de", "do", "da", "todos", "os", "dias", "dia"]);
+
+function tokensDe(texto: string): string[] {
+  return texto.split(/[^a-záéíóúâêôãõç]+/).filter(Boolean);
+}
+
+/** Dias citados num trecho: faixa ("seg a sex"), lista ("seg, qua e sex") ou dia único. */
+function diasDoTrecho(antesDaFaixa: string): number[] | undefined {
+  const tokens = tokensDe(antesDaFaixa);
+  const dias = tokens.filter((t) => t in DIA_POR_TOKEN).map((t) => DIA_POR_TOKEN[t]);
+  if (dias.length === 0) {
+    // Sem dia citado só vale se o trecho for só conectivo ("das 8h às 18h"):
+    // texto livre tipo "horário comercial" não vira grade inventada.
+    return tokens.every((t) => PALAVRAS_SEM_DIA.has(t)) ? [0, 1, 2, 3, 4, 5, 6] : undefined;
+  }
+  const iA = tokens.indexOf("a");
+  if (dias.length === 2 && iA > 0 && tokens[iA - 1] in DIA_POR_TOKEN && tokens[iA + 1] in DIA_POR_TOKEN) {
+    const faixa: number[] = [];
+    for (let d = dias[0]; ; d = (d + 1) % 7) {
+      faixa.push(d);
+      if (d === dias[1]) break;
+    }
+    return faixa;
+  }
+  return [...new Set(dias)];
+}
+
+/**
+ * Interpreta o texto de `horarios` como grade semanal, para conferir se o
+ * horário pedido pelo cliente cai dentro do expediente. Formato reconhecido:
+ * trechos separados por ";", cada um com dias (faixa, lista ou dia único) e
+ * faixa de horas — ex.: "seg a sex, das 9h às 19h; sáb, das 8h às 17h".
+ * Dia não citado é dia fechado; trecho "dom fechado" também é aceito.
+ * Texto fora desse padrão devolve `undefined`: sem grade confiável, o agente
+ * não barra agendamento nenhum (melhor não conferir do que inventar horário).
+ */
+export function interpretarHorarios(horarios?: string): FuncionamentoSemanal | undefined {
+  if (!horarios?.trim()) return undefined;
+  const semana: FuncionamentoSemanal = [null, null, null, null, null, null, null];
+  let temFaixa = false;
+  for (const trechoBruto of horarios.split(";")) {
+    const trecho = trechoBruto.trim().toLowerCase();
+    if (!trecho) continue;
+    const m = trecho.match(
+      /(\d{1,2})(?:h(\d{2})?|:(\d{2}))?\s*(?:às|as|-|–|a)\s*(\d{1,2})(?:h(\d{2})?|:(\d{2}))?/
+    );
+    if (!m) {
+      // Único trecho sem faixa aceito é dia fechado explícito ("dom fechado").
+      const dias = trecho.includes("fechado") ? diasDoTrecho(trecho.replace("fechado", "")) : undefined;
+      if (!dias || dias.length === 7) return undefined;
+      for (const d of dias) semana[d] = null;
+      continue;
+    }
+    const abre = Number(m[1]) * 60 + Number(m[2] ?? m[3] ?? 0);
+    const fecha = Number(m[4]) * 60 + Number(m[5] ?? m[6] ?? 0);
+    if (Number(m[1]) > 23 || Number(m[4]) > 24 || abre >= fecha || fecha > 24 * 60) return undefined;
+    if (Number(m[2] ?? m[3] ?? 0) > 59 || Number(m[5] ?? m[6] ?? 0) > 59) return undefined;
+    const dias = diasDoTrecho(trecho.slice(0, m.index));
+    if (!dias) return undefined;
+    for (const d of dias) semana[d] = { abreMinutos: abre, fechaMinutos: fecha };
+    temFaixa = true;
+  }
+  return temFaixa ? semana : undefined;
+}
+
+/** 540 -> "9h", 570 -> "9h30" (jeito que o cliente lê no WhatsApp). */
+export function formatarHora(minutos: number): string {
+  const hora = Math.floor(minutos / 60);
+  const minuto = minutos % 60;
+  return minuto === 0 ? `${hora}h` : `${hora}h${String(minuto).padStart(2, "0")}`;
 }

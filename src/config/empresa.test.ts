@@ -7,6 +7,7 @@ import {
   aplicarModelo,
   carregarConfiguracao,
   CONFIGURACAO_PADRAO,
+  interpretarHorarios,
   listarServicos,
   validarConfiguracao,
 } from "./empresa";
@@ -132,11 +133,56 @@ test("roteiro da demonstração cobre todos os fluxos com a empresa fictícia", 
     ["Roberto Alves", "Vocês têm estacionamento aí perto?", "outro", "escalado_humano"],
   ];
   for (const [cliente, texto, intencao, status] of casos) {
-    const a = await processarMensagem({ cliente, texto }, config);
+    // Referência fixa (quarta-feira): "amanhã às 14h" cai na quinta, dentro do
+    // expediente, em qualquer dia que o teste rodar.
+    const a = await processarMensagem({ cliente, texto }, config, { agora: new Date(2026, 11, 30) });
     assert.equal(a.intencao, intencao, texto);
     assert.equal(a.status, status, texto);
   }
   const relatorio = atendimentoRepository.listar();
   assert.equal(relatorio.length, 8);
   assert.equal(relatorio.filter((a) => a.status === "escalado_humano").length, 2);
+});
+
+test("interpreta o texto de horários como grade semanal, dia não citado é fechado", () => {
+  const semana = interpretarHorarios("seg a sex, das 9h às 19h; sáb, das 8h às 17h");
+  assert.ok(semana);
+  assert.equal(semana[0], null); // domingo não citado: fechado
+  assert.deepEqual(semana[1], { abreMinutos: 9 * 60, fechaMinutos: 19 * 60 });
+  assert.deepEqual(semana[5], { abreMinutos: 9 * 60, fechaMinutos: 19 * 60 });
+  assert.deepEqual(semana[6], { abreMinutos: 8 * 60, fechaMinutos: 17 * 60 });
+
+  const segASab = interpretarHorarios(barbearia.horarios);
+  assert.ok(segASab);
+  assert.equal(segASab[0], null);
+  assert.deepEqual(segASab[6], { abreMinutos: 9 * 60, fechaMinutos: 19 * 60 });
+
+  // Lista de dias, minutos e dia fechado explícito.
+  const lista = interpretarHorarios("seg, qua e sex, das 9h30 às 18h; dom fechado");
+  assert.ok(lista);
+  assert.deepEqual(lista[3], { abreMinutos: 9 * 60 + 30, fechaMinutos: 18 * 60 });
+  assert.equal(lista[2], null);
+  assert.equal(lista[0], null);
+
+  // Sem dia citado, a faixa vale para a semana toda.
+  const todoDia = interpretarHorarios("das 8h às 18h");
+  assert.ok(todoDia);
+  assert.ok(todoDia.every((faixa) => faixa?.abreMinutos === 8 * 60));
+});
+
+test("horário em texto livre não vira grade inventada", () => {
+  assert.equal(interpretarHorarios(undefined), undefined);
+  assert.equal(interpretarHorarios(""), undefined);
+  assert.equal(interpretarHorarios("horário comercial"), undefined);
+  assert.equal(interpretarHorarios("seg a sex, horário comercial"), undefined);
+  assert.equal(interpretarHorarios("seg a sex, das 19h às 9h"), undefined);
+});
+
+test("empresa fictícia responde fora do expediente com o texto dela, sem confirmar", async () => {
+  const config = carregarConfiguracao(path.join(process.cwd(), "empresa.exemplo.json"));
+  atendimentoRepository.limpar();
+  const a = await processarMensagem({ cliente: "Carlos Lima", texto: "Quero agendar sábado às 20h" }, config);
+  assert.equal(a.status, "aguardando_resposta");
+  assert.match(a.respostaSugerida, /não está atendendo: no sábado atendemos das 8h às 17h/);
+  assert.doesNotMatch(a.respostaSugerida, /ficou para/);
 });
