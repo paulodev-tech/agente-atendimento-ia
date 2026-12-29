@@ -2,6 +2,7 @@
   "horarios": "seg a sex, das 9h às 19h; sáb, das 8h às 17h",
   "mensagens": {
     "agendamentoComHorario": "Olá, {nome}! Seu horário na {empresa} ficou para as {horario}. Se precisar remarcar, é só avisar por aqui.",
+    "agendamentoForaDoHorario": "Olá, {nome}! Às {horario} a {empresa} não está atendendo: {funcionamento}. Me passa outro dia ou horário que eu já deixo agendado.",
     "cancelamento": "Sem problema, {nome}, cancelei seu horário na {empresa}. Quando quiser remarcar, é só chamar.",
     "confirmacao": "Combinado, {nome}! Te esperamos na {empresa}. Se atrasar, avisa por aqui."
   },
