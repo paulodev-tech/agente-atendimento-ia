@@ -10,12 +10,15 @@
   button{background:#14213d;color:#fff;cursor:pointer}
   .card{border:1px solid #e5e5e5;border-radius:10px;padding:1rem;margin:.6rem 0}
   .tag{display:inline-block;background:#eef2ff;border-radius:20px;padding:.15rem .6rem;font-size:.85rem;margin-right:.3rem}
+  .exemplos{display:flex;flex-wrap:wrap;gap:.4rem;margin:.6rem 0}
+  .exemplos button{width:auto;background:#eef2ff;color:#14213d;border-color:#c7d2fe;padding:.45rem .8rem}
 </style>
 </head>
 <body>
 <h1>Agente de Atendimento com IA</h1>
 <p>Demonstração: envie uma mensagem de cliente e veja a classificação, o status e a resposta sugerida. Dados de exemplo, nada é enviado para fora.</p>
 <p id="empresa"></p>
+<div class="exemplos" id="exemplos"></div>
 <input id="cliente" placeholder="Nome do cliente" value="Maria Silva">
 <textarea id="texto" rows="3" placeholder="Mensagem do cliente">Oi, quero agendar um horário amanhã às 14h</textarea>
 <button id="enviar">Processar mensagem</button>
@@ -23,6 +26,32 @@
 <h2>Relatório</h2>
 <pre id="relatorio">—</pre>
 <script>
+// Botões do roteiro de demonstração: preenchem cliente e mensagem para
+// apresentar sem digitar na frente do cliente.
+const EXEMPLOS = [
+  ['Cumprimento', 'Maria Silva', 'Bom dia!'],
+  ['Preço', 'Carlos Lima', 'Quanto custa o corte + barba?'],
+  ['Agendar sem horário', 'Ana Costa', 'Quero marcar um corte essa semana'],
+  ['Agendar com horário', 'Maria Silva', 'Oi, quero agendar um horário amanhã às 14h'],
+  ['Confirmação', 'João Pedro', 'Confirmo, estarei aí'],
+  ['Cancelamento', 'Ana Costa', 'Preciso cancelar meu horário de amanhã'],
+  ['Reclamação', 'Fernanda Reis', 'Tive um problema, atrasou tudo hoje'],
+  ['Fora do escopo', 'Roberto Alves', 'Vocês têm estacionamento aí perto?'],
+];
+const caixaExemplos = document.getElementById('exemplos');
+for (const [rotulo, cliente, texto] of EXEMPLOS) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = rotulo;
+  b.onclick = () => {
+    document.getElementById('cliente').value = cliente;
+    document.getElementById('texto').value = texto;
+  };
+  caixaExemplos.appendChild(b);
+}
+function escapar(s){
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 async function atualizarRelatorio(){
   const r = await fetch('/api/relatorio'); const j = await r.json();
   document.getElementById('relatorio').textContent = JSON.stringify(j,null,2);
@@ -33,17 +62,17 @@ document.getElementById('enviar').onclick = async () => {
   const r = await fetch('/api/mensagens',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cliente,texto})});
   const a = await r.json();
   document.getElementById('resultado').innerHTML =
-    '<div class="card"><span class="tag">'+a.intencao+'</span><span class="tag">'+a.status+'</span>'+
-    '<span class="tag">fonte: '+a.fonte+'</span><p><strong>Resposta sugerida:</strong> '+a.respostaSugerida+'</p></div>';
+    '<div class="card"><span class="tag">'+escapar(a.intencao)+'</span><span class="tag">'+escapar(a.status)+'</span>'+
+    '<span class="tag">fonte: '+escapar(a.fonte)+'</span><p><strong>Resposta sugerida:</strong> '+escapar(a.respostaSugerida)+'</p></div>';
   atualizarRelatorio();
 };
 atualizarRelatorio();
 fetch('/api/empresa').then(r => r.json()).then(e => {
   if (!e.nome) return;
-  const servicos = e.servicos.map(s => s.nome + (s.preco != null ? ' — R$ ' + s.preco.toFixed(2).replace('.', ',') : '')).join(' · ');
+  const servicos = e.servicos.map(s => escapar(s.nome) + (s.preco != null ? ' — R$ ' + s.preco.toFixed(2).replace('.', ',') : '')).join(' · ');
   document.getElementById('empresa').innerHTML =
-    '<strong>Empresa configurada:</strong> ' + e.nome +
-    (e.horarios ? ' (' + e.horarios + ')' : '') +
+    '<strong>Empresa configurada:</strong> ' + escapar(e.nome) +
+    (e.horarios ? ' (' + escapar(e.horarios) + ')' : '') +
     (servicos ? '<br><strong>Serviços:</strong> ' + servicos : '');
 }).catch(() => {});
 </script>
