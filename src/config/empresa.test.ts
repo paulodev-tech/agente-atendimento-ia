@@ -108,3 +108,35 @@ test("sem configuração, comportamento genérico continua o mesmo", () => {
   const preco = respostaPara({ intencao: "preco", confianca: 0.75, fonte: "regras" }, "Maria Silva");
   assert.match(preco.resposta, /Já te passo os valores/);
 });
+
+test("empresa fictícia da demonstração é completa e realista", () => {
+  const config = carregarConfiguracao(path.join(process.cwd(), "empresa.exemplo.json"));
+  assert.equal(config.nome, "Barbearia Navalha & Estilo");
+  assert.match(config.horarios ?? "", /seg a sex, das 9h às 19h; sáb, das 8h às 17h/);
+  assert.equal(config.servicos.length, 6);
+  assert.ok(config.servicos.every((s) => s.preco !== undefined && s.preco > 0));
+  assert.match(listarServicos(config), /Corte \+ barba — R\$\s65,00/);
+});
+
+test("roteiro da demonstração cobre todos os fluxos com a empresa fictícia", async () => {
+  const config = carregarConfiguracao(path.join(process.cwd(), "empresa.exemplo.json"));
+  atendimentoRepository.limpar();
+  const casos: Array<[string, string, string, string]> = [
+    ["Maria Silva", "Bom dia!", "cumprimento", "aguardando_resposta"],
+    ["Carlos Lima", "Quanto custa o corte + barba?", "preco", "aguardando_resposta"],
+    ["Ana Costa", "Quero marcar um corte essa semana", "agendamento", "aguardando_resposta"],
+    ["Maria Silva", "Oi, quero agendar um horário amanhã às 14h", "agendamento", "agendado"],
+    ["João Pedro", "Confirmo, estarei aí", "confirmacao", "confirmado"],
+    ["Ana Costa", "Preciso cancelar meu horário de amanhã", "cancelamento", "cancelado"],
+    ["Fernanda Reis", "Tive um problema, atrasou tudo hoje", "reclamacao", "escalado_humano"],
+    ["Roberto Alves", "Vocês têm estacionamento aí perto?", "outro", "escalado_humano"],
+  ];
+  for (const [cliente, texto, intencao, status] of casos) {
+    const a = await processarMensagem({ cliente, texto }, config);
+    assert.equal(a.intencao, intencao, texto);
+    assert.equal(a.status, status, texto);
+  }
+  const relatorio = atendimentoRepository.listar();
+  assert.equal(relatorio.length, 8);
+  assert.equal(relatorio.filter((a) => a.status === "escalado_humano").length, 2);
+});
