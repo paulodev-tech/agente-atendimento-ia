@@ -9,6 +9,7 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Classificação de intenção: agendamento, confirmação, cancelamento, preço, reclamação e outro
 - Extração de horário da mensagem (ex.: "amanhã às 14h30")
 - Resposta sugerida por intenção, com nome do cliente
+- **Configuração por empresa sem mexer no código**: nome, serviços com preço, horários de funcionamento e texto de cada resposta num arquivo JSON — o cumprimento se apresenta pelo nome da empresa, pergunta de preço já recebe a tabela de serviços e pedido de agendamento sem horário cita o funcionamento (sem fingir que agendou)
 - Reclamação **nunca** é resolvida sozinha: é escalada para atendimento humano
 - Mensagem que o classificador não entende (confiança abaixo de 0,5) também escala para humano, em vez de o robô responder no chute
 - Cumprimento isolado ("bom dia", "olá") **não** escala: o agente responde curto e puxa o assunto ("Como posso ajudar?"), porque no WhatsApp quase toda conversa começa só com a saudação
@@ -23,10 +24,24 @@ Sem nenhuma chave, o agente roda em **modo demo com regras** — é assim que a 
 ## Como rodar
 ```bash
 npm install
-npm run demo   # processa mensagens de exemplo no terminal
+npm run demo   # mensagens de exemplo no terminal, com a empresa fictícia de empresa.exemplo.json
 npm run dev    # sobe a API e o painel em http://localhost:3000
 npm test       # testes automatizados
 ```
+
+## Configurar para uma empresa
+Copie `empresa.exemplo.json` para `empresa.json` e troque pelos dados do negócio (ou aponte `EMPRESA_CONFIG` para outro caminho). Sem arquivo, o agente roda genérico, como na demonstração. Configuração inválida falha com erro dizendo qual campo está errado, em vez de atender com dado errado.
+
+```json
+{
+  "nome": "Barbearia Exemplo",
+  "horarios": "seg a sáb, das 9h às 19h",
+  "servicos": [{ "nome": "Corte", "preco": 40 }],
+  "mensagens": { "confirmacao": "Combinado, {nome}! Te esperamos na {empresa}." }
+}
+```
+
+`mensagens` é opcional e troca o texto de qualquer resposta (`cumprimento`, `agendamentoComHorario`, `agendamentoSemHorario`, `confirmacao`, `cancelamento`, `preco`, `reclamacao`, `naoEntendido`, `outro`), com placeholders `{nome}`, `{empresa}`, `{horario}`, `{horarios}` e `{servicos}`. O `empresa.json` real fica fora do Git (`.gitignore`).
 
 ## API
 | Método | Rota | Descrição |
@@ -34,6 +49,7 @@ npm test       # testes automatizados
 | POST | `/api/mensagens` | Recebe `{ cliente, texto, canal? }` e devolve o atendimento classificado |
 | GET | `/api/atendimentos` | Lista os atendimentos processados |
 | GET | `/api/relatorio` | Resumo por intenção e status |
+| GET | `/api/empresa` | Empresa configurada (nome, horários, serviços) |
 | GET | `/saude` | Verificação de saúde do serviço |
 
 ## Arquitetura

@@ -1,0 +1,21 @@
+{
+  "nome": "Barbearia Exemplo",
+  "horarios": "seg a sáb, das 9h às 19h",
+  "servicos": [
+    {
+      "nome": "Corte",
+      "preco": 40
+    },
+    {
+      "nome": "Barba",
+      "preco": 25.5
+    },
+    {
+      "nome": "Corte + barba",
+      "preco": 60
+    }
+  ],
+  "mensagens": {
+    "confirmacao": "Combinado, {nome}! Te esperamos na {empresa}. Se atrasar, avisa por aqui."
+  }
+}
