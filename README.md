@@ -15,11 +15,12 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Cumprimento isolado ("bom dia", "olá") **não** escala: o agente responde curto e puxa o assunto ("Como posso ajudar?"), porque no WhatsApp quase toda conversa começa só com a saudação
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
 - Painel web de demonstração em `/`, com botões de mensagens de exemplo (cumprimento, preço, agendamento, confirmação, cancelamento, reclamação e pergunta fora do escopo) para apresentar sem digitar
+- **Webhook oficial do WhatsApp (Meta / WhatsApp Cloud API)**: verificação `GET` com `hub.mode`/`hub.verify_token`/`hub.challenge`, recebimento `POST` no formato oficial (`entry/changes/value/messages`) respondido pelo mesmo motor de atendimento, deduplicação de reenvio da Meta, áudio/imagem escalando para humano e assinatura `X-Hub-Signature-256` opcional. Envio atrás de interface: **simulado por padrão** (teste/demo, sem rede) e real via Graph API só com `WHATSAPP_MODO_ENVIO=real` + credenciais no ambiente — nada de biblioteca não oficial de WhatsApp Web, que arrisca banir o número do cliente
 
 ## IA opcional, demo sem chave paga
 Sem nenhuma chave, o agente roda em **modo demo com regras** — é assim que a demonstração e os testes funcionam, sem custo. Com `OPENAI_API_KEY` ou `GEMINI_API_KEY` no ambiente, a classificação usa IA; se a chamada falhar, volta automaticamente para as regras, sem quebrar o fluxo.
 
-> **Transparência:** os dados da demonstração são fictícios, o armazenamento é em memória e nenhum cliente real usa este projeto ainda. É uma base demonstrável, pronta para conectar em WhatsApp/API oficial e banco de dados num projeto real.
+> **Transparência:** os dados da demonstração são fictícios, o armazenamento é em memória e nenhum cliente real usa este projeto ainda. O canal oficial do WhatsApp já está implementado e testado com envio simulado; ligar num número real é configuração de ambiente na implantação (ver `.env.example`), sem mexer no código.
 
 ## Como rodar
 ```bash
@@ -52,6 +53,8 @@ Copie `empresa.exemplo.json` para `empresa.json` e troque pelos dados do negóci
 | GET | `/api/relatorio` | Resumo por intenção e status |
 | GET | `/api/empresa` | Empresa configurada (nome, horários, serviços) |
 | GET | `/saude` | Verificação de saúde do serviço |
+| GET | `/webhooks/whatsapp` | Verificação do webhook da Meta (`hub.mode`, `hub.verify_token`, `hub.challenge`) |
+| POST | `/webhooks/whatsapp` | Recebe mensagens no formato oficial da Meta e responde pelo motor de atendimento |
 
 ## Arquitetura
 ```
@@ -67,8 +70,10 @@ Serviço de atendimento (status + resposta sugerida + escalação)
 Registro e relatório para a empresa
 ```
 
+## Conectar no WhatsApp oficial de uma empresa
+O agente fala com a **WhatsApp Cloud API (Meta)** — o canal oficial, sem biblioteca não oficial de WhatsApp Web. Na implantação: subir o servidor com HTTPS público, cadastrar a URL `https://SEU-DOMINIO/webhooks/whatsapp` e o `WHATSAPP_VERIFY_TOKEN` no app da Meta, e só então ligar o envio real com `WHATSAPP_MODO_ENVIO=real`, `WHATSAPP_ACCESS_TOKEN` e `WHATSAPP_PHONE_NUMBER_ID` (passo a passo e variáveis no `.env.example`). Sem essas variáveis, tudo roda com envio simulado, como nos testes.
+
 ## Próximos passos
-- Conectar em canal real (WhatsApp Business API)
 - Persistir em banco SQL e agenda com horários disponíveis
 - Painel da empresa com fila de atendimentos aguardando humano
 
