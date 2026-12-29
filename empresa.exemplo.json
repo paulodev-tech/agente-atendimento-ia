@@ -1,21 +1,35 @@
 {
-  "nome": "Barbearia Exemplo",
-  "horarios": "seg a sáb, das 9h às 19h",
+  "horarios": "seg a sex, das 9h às 19h; sáb, das 8h às 17h",
+  "mensagens": {
+    "agendamentoComHorario": "Olá, {nome}! Seu horário na {empresa} ficou para as {horario}. Se precisar remarcar, é só avisar por aqui.",
+    "cancelamento": "Sem problema, {nome}, cancelei seu horário na {empresa}. Quando quiser remarcar, é só chamar.",
+    "confirmacao": "Combinado, {nome}! Te esperamos na {empresa}. Se atrasar, avisa por aqui."
+  },
+  "nome": "Barbearia Navalha & Estilo",
   "servicos": [
     {
-      "nome": "Corte",
+      "nome": "Corte social",
       "preco": 40
     },
     {
-      "nome": "Barba",
-      "preco": 25.5
+      "nome": "Corte degradê",
+      "preco": 45
+    },
+    {
+      "nome": "Barba desenhada",
+      "preco": 30
     },
     {
       "nome": "Corte + barba",
-      "preco": 60
+      "preco": 65
+    },
+    {
+      "nome": "Sobrancelha",
+      "preco": 15
+    },
+    {
+      "nome": "Pigmentação",
+      "preco": 35
     }
-  ],
-  "mensagens": {
-    "confirmacao": "Combinado, {nome}! Te esperamos na {empresa}. Se atrasar, avisa por aqui."
-  }
+  ]
 }

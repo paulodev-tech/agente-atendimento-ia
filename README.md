@@ -14,7 +14,7 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Mensagem que o classificador não entende (confiança abaixo de 0,5) também escala para humano, em vez de o robô responder no chute
 - Cumprimento isolado ("bom dia", "olá") **não** escala: o agente responde curto e puxa o assunto ("Como posso ajudar?"), porque no WhatsApp quase toda conversa começa só com a saudação
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
-- Painel web de demonstração em `/`
+- Painel web de demonstração em `/`, com botões de mensagens de exemplo (cumprimento, preço, agendamento, confirmação, cancelamento, reclamação e pergunta fora do escopo) para apresentar sem digitar
 
 ## IA opcional, demo sem chave paga
 Sem nenhuma chave, o agente roda em **modo demo com regras** — é assim que a demonstração e os testes funcionam, sem custo. Com `OPENAI_API_KEY` ou `GEMINI_API_KEY` no ambiente, a classificação usa IA; se a chamada falhar, volta automaticamente para as regras, sem quebrar o fluxo.
@@ -25,7 +25,8 @@ Sem nenhuma chave, o agente roda em **modo demo com regras** — é assim que a 
 ```bash
 npm install
 npm run demo   # mensagens de exemplo no terminal, com a empresa fictícia de empresa.exemplo.json
-npm run dev    # sobe a API e o painel em http://localhost:3000
+EMPRESA_CONFIG=empresa.exemplo.json npm run dev   # painel em http://localhost:3000 já com a empresa fictícia da demonstração
+npm run dev    # sobe a API e o painel em http://localhost:3000 (genérico, sem empresa configurada)
 npm test       # testes automatizados
 ```
 
@@ -34,9 +35,9 @@ Copie `empresa.exemplo.json` para `empresa.json` e troque pelos dados do negóci
 
 ```json
 {
-  "nome": "Barbearia Exemplo",
-  "horarios": "seg a sáb, das 9h às 19h",
-  "servicos": [{ "nome": "Corte", "preco": 40 }],
+  "nome": "Barbearia Navalha & Estilo",
+  "horarios": "seg a sex, das 9h às 19h; sáb, das 8h às 17h",
+  "servicos": [{ "nome": "Corte social", "preco": 40 }],
   "mensagens": { "confirmacao": "Combinado, {nome}! Te esperamos na {empresa}." }
 }
 ```
