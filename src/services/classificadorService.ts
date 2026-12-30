@@ -62,6 +62,26 @@ export function extrairDiaSemana(
   return escolhido ? { diaSemana: escolhido.diaSemana, rotulo: escolhido.rotulo } : undefined;
 }
 
+// Pedido explícito de falar com uma pessoa ("quero falar com um atendente",
+// "não quero robô", só "atendente"). É a intenção que vence todas as outras:
+// se o cliente pediu humano, insistir no robô — mesmo respondendo o preço ou
+// o horário que ele citou junto — é o que mais irrita. Menção a atendente
+// sem pedido ("o atendente me ligou ontem") não entra: os padrões exigem o
+// verbo de pedido colado no alvo, ou a palavra sozinha na mensagem.
+const PEDIDOS_HUMANO: RegExp[] = [
+  /\b(?:falar|conversar) com (?:um |uma |o |a )?(?:humano|atendente|pessoa|alguem|gerente|responsavel|dono|dona)\b/,
+  /\b(?:quero|preciso(?: de)?|chama|chamar) (?:um |uma |o |a )?(?:humano|atendente|pessoa|alguem|gerente|responsavel)\b/,
+  /\b(?:me )?(?:passa|passar|transfere|transferir)(?:-me)? (?:pra|para|com) (?:um |uma |o |a )?(?:humano|atendente|pessoa|alguem|gerente|responsavel)\b/,
+  /\batendimento humano\b|\batendente humano\b|\bpessoa de verdade\b/,
+  /\bnao quero (?:falar com )?(?:um |uma )?(?:robo|bot|maquina)\b/,
+  /^\s*(?:atendente|humano)[\s!.]*$/,
+];
+
+export function pediuFalarComHumano(texto: string): boolean {
+  const t = semAcentos(texto.toLowerCase().trim());
+  return PEDIDOS_HUMANO.some((padrao) => padrao.test(t));
+}
+
 // Cumprimento isolado ("bom dia", "olá") não é mensagem não entendida:
 // no WhatsApp quase toda conversa começa assim. Ele só vale quando não há
 // outra intenção na mesma mensagem ("bom dia, quero agendar" é agendamento).
@@ -69,6 +89,10 @@ const CUMPRIMENTO_ISOLADO =
   /^(bom dia|boa tarde|boa noite|olá|ola|oi|opa|e aí|e ai|hey|hello)[\s!.,]*$/;
 
 export function classificarPorRegras(texto: string, referencia: Date = new Date()): Classificacao {
+  // Pedido de humano vem antes de qualquer outra intenção da mesma mensagem.
+  if (pediuFalarComHumano(texto)) {
+    return { intencao: "falar_com_humano", confianca: 0.95, fonte: "regras" };
+  }
   const t = texto.toLowerCase().trim();
   let melhor: { intencao: Intencao; pontos: number } = { intencao: "outro", pontos: 0 };
   for (const regra of REGRAS) {
@@ -93,14 +117,17 @@ export function classificarPorRegras(texto: string, referencia: Date = new Date(
  * Sem chave — ou se a chamada falhar — usa as regras. Nunca quebra o fluxo.
  */
 export async function classificar(texto: string, referencia: Date = new Date()): Promise<Classificacao> {
+  // Pedido explícito de humano é determinístico: nem chama a IA, para o
+  // cliente nunca ficar preso no robô por uma classificação errada.
+  if (pediuFalarComHumano(texto)) return classificarPorRegras(texto, referencia);
   const openai = process.env.OPENAI_API_KEY;
   const gemini = process.env.GEMINI_API_KEY;
   if (!openai && !gemini) return classificarPorRegras(texto, referencia);
   try {
     const prompt =
       "Classifique a intenção da mensagem de um cliente em uma destas categorias: " +
-      "agendamento, confirmacao, cancelamento, preco, reclamacao, cumprimento, outro. " +
-      "Cumprimento é só a saudação isolada, sem outro pedido na mensagem. " +
+      "agendamento, confirmacao, cancelamento, preco, reclamacao, cumprimento, falar_com_humano, outro. " +
+      "Cumprimento é só a saudação isolada, sem outro pedido na mensagem. Falar_com_humano é o cliente pedindo para falar com uma pessoa/atendente. " +
       `Responda só com a categoria. Mensagem: "${texto}"`;
     let resposta = "";
     if (openai) {
@@ -130,7 +157,7 @@ export async function classificar(texto: string, referencia: Date = new Date()):
       resposta = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
     }
     const intencao = resposta.trim().toLowerCase() as Intencao;
-    const validas: Intencao[] = ["agendamento", "confirmacao", "cancelamento", "preco", "reclamacao", "cumprimento", "outro"];
+    const validas: Intencao[] = ["agendamento", "confirmacao", "cancelamento", "preco", "reclamacao", "cumprimento", "falar_com_humano", "outro"];
     if (!validas.includes(intencao)) return classificarPorRegras(texto, referencia);
     // Dia e hora saem das regras mesmo com IA: é dado exato, não interpretação.
     const dia = extrairDiaSemana(texto, referencia);
