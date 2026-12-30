@@ -6,16 +6,17 @@ Automação de atendimento para empresas: recebe mensagens de clientes, **classi
 Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece de confirmar horário e não tem registro do que foi atendido. Este agente organiza a entrada: cada mensagem vira um atendimento classificado, com status e resposta pronta para revisão.
 
 ## O que funciona hoje
-- Classificação de intenção: agendamento, confirmação, cancelamento, preço, reclamação e outro
+- Classificação de intenção: agendamento, confirmação, cancelamento, preço, reclamação, cumprimento, pedido de falar com humano e outro
 - Extração de dia e horário da mensagem (ex.: "amanhã às 14h30", "sábado às 10h")
 - **Conferência contra o expediente da empresa**: pedido fora do funcionamento configurado (ex.: sábado às 20h numa barbearia que fecha às 17h no sábado, ou domingo com a empresa fechada) **não** é confirmado — o agente informa o funcionamento daquele dia e pede outro dia/horário. Horário de abertura vale, o de fechamento não; sem dia na mensagem, só barra horário fora de todos os dias da grade
 - Resposta sugerida por intenção, com nome do cliente
 - **Configuração por empresa sem mexer no código**: nome, serviços com preço, horários de funcionamento e texto de cada resposta num arquivo JSON — o cumprimento se apresenta pelo nome da empresa, pergunta de preço já recebe a tabela de serviços e pedido de agendamento sem horário cita o funcionamento (sem fingir que agendou)
 - Reclamação **nunca** é resolvida sozinha: é escalada para atendimento humano
+- Pedido explícito de falar com uma pessoa ("quero falar com um atendente", "me passa pra alguém", "não quero robô", só "atendente") **escala na hora**, vencendo qualquer outra intenção da mesma mensagem — o cliente não fica preso no robô, e a mensagem original fica registrada para a equipe continuar com contexto. Menção a atendente sem pedido ("o atendente me ligou ontem") não escala. O relatório conta esses pedidos separados de reclamação e de mensagem não entendida
 - Mensagem que o classificador não entende (confiança abaixo de 0,5) também escala para humano, em vez de o robô responder no chute
 - Cumprimento isolado ("bom dia", "olá") **não** escala: o agente responde curto e puxa o assunto ("Como posso ajudar?"), porque no WhatsApp quase toda conversa começa só com a saudação
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
-- Painel web de demonstração em `/`, com botões de mensagens de exemplo (cumprimento, preço, agendamento, confirmação, cancelamento, reclamação e pergunta fora do escopo) para apresentar sem digitar
+- Painel web de demonstração em `/`, com botões de mensagens de exemplo (cumprimento, preço, agendamento, confirmação, cancelamento, reclamação, falar com humano e pergunta fora do escopo) para apresentar sem digitar
 - **Webhook oficial do WhatsApp (Meta / WhatsApp Cloud API)**: verificação `GET` com `hub.mode`/`hub.verify_token`/`hub.challenge`, recebimento `POST` no formato oficial (`entry/changes/value/messages`) respondido pelo mesmo motor de atendimento, deduplicação de reenvio da Meta, áudio/imagem escalando para humano e assinatura `X-Hub-Signature-256` opcional. Envio atrás de interface: **simulado por padrão** (teste/demo, sem rede) e real via Graph API só com `WHATSAPP_MODO_ENVIO=real` + credenciais no ambiente — nada de biblioteca não oficial de WhatsApp Web, que arrisca banir o número do cliente
 
 ## IA opcional, demo sem chave paga
@@ -44,7 +45,7 @@ Copie `empresa.exemplo.json` para `empresa.json` e troque pelos dados do negóci
 }
 ```
 
-`mensagens` é opcional e troca o texto de qualquer resposta (`cumprimento`, `agendamentoComHorario`, `agendamentoSemHorario`, `agendamentoForaDoHorario`, `confirmacao`, `cancelamento`, `preco`, `reclamacao`, `naoEntendido`, `outro`), com placeholders `{nome}`, `{empresa}`, `{horario}`, `{horarios}`, `{funcionamento}` (o funcionamento do dia pedido, ex.: "no sábado atendemos das 8h às 17h") e `{servicos}`. O `empresa.json` real fica fora do Git (`.gitignore`).
+`mensagens` é opcional e troca o texto de qualquer resposta (`cumprimento`, `agendamentoComHorario`, `agendamentoSemHorario`, `agendamentoForaDoHorario`, `confirmacao`, `cancelamento`, `preco`, `reclamacao`, `falarComHumano`, `naoEntendido`, `outro`), com placeholders `{nome}`, `{empresa}`, `{horario}`, `{horarios}`, `{funcionamento}` (o funcionamento do dia pedido, ex.: "no sábado atendemos das 8h às 17h") e `{servicos}`. O `empresa.json` real fica fora do Git (`.gitignore`).
 
 O texto de `horarios` também é a grade que o agente confere antes de confirmar um agendamento: trechos separados por `;`, cada um com dias (faixa "seg a sex", lista "seg, qua e sex" ou dia único) e faixa de horas ("das 9h às 19h", "das 9h30 às 18h"). Dia não citado é dia fechado (também aceita "dom fechado"). Se o texto estiver fora desse padrão (ex.: "horário comercial"), o agente não inventa grade: cita o texto quando precisa e não barra agendamento nenhum.
 
