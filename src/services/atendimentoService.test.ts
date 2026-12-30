@@ -210,3 +210,65 @@ test("sem horários configurados (ou texto não interpretável), confirma como a
   );
   assert.equal(b.status, "agendado");
 });
+
+test("reconhece pedido explícito de falar com humano", () => {
+  const pedidos = [
+    "Quero falar com um atendente, por favor",
+    "posso conversar com uma pessoa?",
+    "Me passa pra alguém da equipe",
+    "preciso de um atendente humano",
+    "não quero falar com robô",
+    "atendente",
+  ];
+  for (const texto of pedidos) {
+    const c = classificarPorRegras(texto);
+    assert.equal(c.intencao, "falar_com_humano", texto);
+    assert.ok(c.confianca >= 0.9, texto);
+  }
+});
+
+test("pedido de humano vence outra intenção; menção a atendente sem pedido, não", () => {
+  assert.equal(
+    classificarPorRegras("Quanto custa? Na verdade quero falar com um humano").intencao,
+    "falar_com_humano"
+  );
+  assert.equal(
+    classificarPorRegras("Quero agendar às 9h, mas me passa para um atendente").intencao,
+    "falar_com_humano"
+  );
+  assert.equal(
+    classificarPorRegras("O atendente me ligou ontem, quero agendar às 9h").intencao,
+    "agendamento"
+  );
+  assert.equal(classificarPorRegras("Preciso cancelar meu horário").intencao, "cancelamento");
+});
+
+test("pedido de humano escala com contexto e conta no relatório", async () => {
+  atendimentoRepository.limpar();
+  const a = await processarMensagem({
+    cliente: "Carlos Lima",
+    texto: "Quero falar com um atendente sobre meu horário de sábado",
+  });
+  assert.equal(a.intencao, "falar_com_humano");
+  assert.equal(a.status, "escalado_humano");
+  assert.match(a.respostaSugerida, /passo para uma pessoa da nossa equipe/);
+  assert.match(a.texto, /horário de sábado/);
+  const rel = gerarRelatorio(atendimentoRepository.listar());
+  assert.equal(rel.porIntencao.falar_com_humano, 1);
+  assert.equal(rel.aguardandoHumano, 1);
+});
+
+test("texto de passar para humano é configurável por empresa", () => {
+  const config = validarConfiguracao({
+    nome: "Barbearia Exemplo",
+    mensagens: { falarComHumano: "Pode deixar, {nome}! O pessoal da {empresa} já te chama aqui." },
+  });
+  const r = respostaPara(
+    { intencao: "falar_com_humano", confianca: 0.95, fonte: "regras" },
+    "Carlos Lima",
+    config
+  );
+  assert.equal(r.status, "escalado_humano");
+  assert.equal(r.resposta, "Pode deixar, Carlos! O pessoal da Barbearia Exemplo já te chama aqui.");
+});
+
