@@ -5,6 +5,7 @@ export type Intencao =
   | "preco"
   | "reclamacao"
   | "cumprimento"
+  | "falar_com_humano"
   | "outro";
 
 export interface MensagemRecebida {
