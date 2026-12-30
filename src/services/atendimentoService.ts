@@ -28,6 +28,8 @@ const MENSAGENS_PADRAO: Record<ChaveMensagem, string> = {
   preco: "Olá, {nome}! Já te passo os valores. Me conta rapidinho o que você precisa?",
   reclamacao:
     "Sinto muito pelo transtorno, {nome}. Já passei seu caso para nossa equipe, que te responde em seguida.",
+  falarComHumano:
+    "Claro, {nome}! Já te passo para uma pessoa da nossa equipe, que continua o atendimento daqui. Só um instante.",
   naoEntendido:
     "Olá, {nome}! Recebi sua mensagem e já passei para nossa equipe, que te responde em seguida.",
   outro: "Olá, {nome}! Recebi sua mensagem e já te respondo.",
@@ -143,6 +145,10 @@ export function respostaPara(
     case "reclamacao":
       // Reclamação nunca é resolvida sozinha pelo robô: escala para humano.
       return { status: "escalado_humano", resposta: texto("reclamacao") };
+    case "falar_com_humano":
+      // O cliente pediu uma pessoa: escala na hora, com a mensagem original
+      // registrada no atendimento para a equipe continuar com contexto.
+      return { status: "escalado_humano", resposta: texto("falarComHumano") };
     default:
       return { status: "aguardando_resposta", resposta: texto("outro") };
   }
@@ -177,7 +183,7 @@ export async function processarMensagem(
 
 export function gerarRelatorio(atendimentos: Atendimento[]): Relatorio {
   const porIntencao: Relatorio["porIntencao"] = {
-    agendamento: 0, confirmacao: 0, cancelamento: 0, preco: 0, reclamacao: 0, cumprimento: 0, outro: 0,
+    agendamento: 0, confirmacao: 0, cancelamento: 0, preco: 0, reclamacao: 0, cumprimento: 0, falar_com_humano: 0, outro: 0,
   };
   const porStatus: Record<string, number> = {};
   for (const a of atendimentos) {
