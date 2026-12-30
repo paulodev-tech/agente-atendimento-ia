@@ -25,6 +25,7 @@ export type ChaveMensagem =
   | "cancelamento"
   | "preco"
   | "reclamacao"
+  | "falarComHumano"
   | "naoEntendido"
   | "outro";
 
@@ -45,6 +46,7 @@ const CHAVES_MENSAGEM: ChaveMensagem[] = [
   "cancelamento",
   "preco",
   "reclamacao",
+  "falarComHumano",
   "naoEntendido",
   "outro",
 ];
