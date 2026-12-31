@@ -6,6 +6,7 @@ import {
   AtendimentoFuneraria,
   cpfValido,
   enviarLembreteMensal,
+  normalizarTelefoneBrasileiro,
   PLANOS_FUNERARIA,
   textoLembreteMensal,
 } from "./assinatura";
@@ -68,7 +69,8 @@ test("assinatura Essencial completa com 3 dependentes registra intenção de tes
   assert.match(ia.responder("Quero assinar o plano Essencial").resposta, /nome completo/);
   assert.match(ia.responder("Maria Exemplo da Silva").resposta, /CPF/);
   assert.match(ia.responder(CPF_FICTICIO_VALIDO).resposta, /cidade/);
-  assert.match(ia.responder("Bom Jesus do Galho").resposta, /até 3 dependentes/);
+  assert.match(ia.responder("Bom Jesus do Galho").resposta, /WhatsApp de contato/);
+  assert.match(ia.responder("+55 33 90000-0000").resposta, /Anotado: \(33\) 90000-0000/);
   assert.match(ia.responder("João Exemplo da Silva").resposta, /1 de 3/);
   assert.match(ia.responder("Ana Exemplo da Silva").resposta, /2 de 3/);
   assert.match(ia.responder("Pedro Exemplo da Silva").resposta, /completou os 3 dependentes/);
@@ -76,6 +78,7 @@ test("assinatura Essencial completa com 3 dependentes registra intenção de tes
   const resumo = ia.responder("boleto com Pix");
   assert.match(resumo.resposta, /Plano: Essencial/);
   assert.match(resumo.resposta, /Maria Exemplo da Silva/);
+  assert.match(resumo.resposta, /WhatsApp de contato: \(33\) 90000-0000/);
   assert.match(resumo.resposta, /João Exemplo da Silva, Ana Exemplo da Silva, Pedro Exemplo da Silva/);
   const fim = ia.responder("sim");
   assert.equal(fim.estado, "concluido_teste");
@@ -91,7 +94,7 @@ test("assinatura Essencial completa com 3 dependentes registra intenção de tes
     { planoId: "essencial", quantidadeDependentes: 3, formaPagamento: "boleto_pix", modo: "teste" }
   );
   // Registro de teste não guarda dado pessoal nenhum.
-  assert.doesNotMatch(JSON.stringify(ia.intencoesTeste), /Maria|529/);
+  assert.doesNotMatch(JSON.stringify(ia.intencoesTeste), /Maria|529|90000/);
 });
 
 test("quarto dependente no Essencial é recusado e oferece o Familiar", () => {
@@ -100,6 +103,7 @@ test("quarto dependente no Essencial é recusado e oferece o Familiar", () => {
   ia.responder("Maria Exemplo da Silva");
   ia.responder(CPF_FICTICIO_VALIDO);
   ia.responder("Pingo D'Água");
+  ia.responder("(33) 90000-0000");
   ia.responder("João Exemplo da Silva");
   ia.responder("Ana Exemplo da Silva");
   ia.responder("Pedro Exemplo da Silva");
@@ -123,6 +127,48 @@ test("CPF inválido é recusado e pede de novo, sem escalar", () => {
   assert.equal(r.escalado, false);
   assert.match(r.resposta, /CPF não conferiu/);
   assert.match(ia.responder(CPF_FICTICIO_VALIDO).resposta, /cidade/);
+});
+
+test("telefone brasileiro: aceita formatos comuns e normaliza para conferência", () => {
+  // Números fictícios, só para testar a validação.
+  for (const bruto of ["(33) 90000-0000", "33 900000000", "+55 33 90000-0000", "5533900000000", "0 33 90000-0000"]) {
+    const tel = normalizarTelefoneBrasileiro(bruto);
+    assert.equal(tel?.exibicao, "(33) 90000-0000", bruto);
+    assert.equal(tel?.tipo, "celular", bruto);
+    assert.equal(tel?.e164, "+5533900000000", bruto);
+  }
+  const fixo = normalizarTelefoneBrasileiro("(33) 3000-0000");
+  assert.equal(fixo?.tipo, "fixo");
+  assert.equal(fixo?.exibicao, "(33) 3000-0000");
+  // Sem DDD é aceito como informado, sem inventar a região.
+  const semDdd = normalizarTelefoneBrasileiro("90000-0000");
+  assert.equal(semDdd?.exibicao, "90000-0000");
+  assert.equal(semDdd?.e164, undefined);
+});
+
+test("telefone brasileiro: recusa DDD inexistente, celular sem o 9 e texto qualquer", () => {
+  assert.equal(normalizarTelefoneBrasileiro("(20) 90000-0000"), null); // DDD não existe
+  assert.equal(normalizarTelefoneBrasileiro("(33) 80000-0000"), null); // 9 dígitos sem começar com 9
+  assert.equal(normalizarTelefoneBrasileiro("(33) 9000-0000"), null); // celular antigo, sem o 9
+  assert.equal(normalizarTelefoneBrasileiro("(33) 99999-9999"), null); // repetido
+  assert.equal(normalizarTelefoneBrasileiro("meu numero e esse ai"), null);
+  assert.equal(normalizarTelefoneBrasileiro("123"), null);
+});
+
+test("telefone de contato inválido pede correção sem escalar nem avançar a coleta", () => {
+  const ia = new AtendimentoFuneraria();
+  ia.responder("Quero assinar o plano Familiar");
+  ia.responder("Maria Exemplo da Silva");
+  ia.responder(CPF_FICTICIO_VALIDO);
+  ia.responder("Bom Jesus do Galho");
+  const r = ia.responder("123");
+  assert.equal(r.escalado, false);
+  assert.match(r.resposta, /não conferiu/);
+  assert.match(r.resposta, /com DDD/);
+  // Corrigido, a coleta segue para os dependentes com o número formatado.
+  const ok = ia.responder("33 900000000");
+  assert.match(ok.resposta, /Anotado: \(33\) 90000-0000/);
+  assert.match(ok.resposta, /até 5 dependentes/);
 });
 
 test("falecimento escala na hora, com acolhimento e sem vender plano", () => {

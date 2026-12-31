@@ -111,6 +111,83 @@ export function cpfValido(cpf: string): boolean {
   return conferir(9) && conferir(10);
 }
 
+export interface TelefoneBrasileiro {
+  /** DDD de dois dígitos, quando informado. */
+  ddd?: string;
+  /** Número do assinante: 9 dígitos (celular) ou 8 (fixo). */
+  numero: string;
+  tipo: "celular" | "fixo";
+  /** Formato de leitura para o cliente conferir: "(33) 99929-9597". */
+  exibicao: string;
+  /** Formato internacional (+55...), só quando o DDD foi informado. */
+  e164?: string;
+}
+
+// DDDs atribuídos no Brasil; os demais (20, 52, 90...) não existem e um
+// número com eles é erro de digitação, não contato válido.
+const DDDS_VALIDOS = new Set([
+  "11", "12", "13", "14", "15", "16", "17", "18", "19",
+  "21", "22", "24", "27", "28",
+  "31", "32", "33", "34", "35", "37", "38",
+  "41", "42", "43", "44", "45", "46", "47", "48", "49",
+  "51", "53", "54", "55",
+  "61", "62", "63", "64", "65", "66", "67", "68", "69",
+  "71", "73", "74", "75", "77", "79",
+  "81", "82", "83", "84", "85", "86", "87", "88", "89",
+  "91", "92", "93", "94", "95", "96", "97", "98", "99",
+]);
+
+/**
+ * Normaliza um telefone brasileiro informado pelo cliente, ou devolve
+ * `null` se não conferir — quem chama pede o número de novo em vez de
+ * aceitar qualquer texto como contato. Aceita os formatos comuns: com ou
+ * sem +55, com ou sem DDD, com zero de tronco ("0 33 ...") e pontuação
+ * livre. Celular precisa ter 9 dígitos começando com 9; fixo, 8 dígitos
+ * começando de 2 a 5. Sem DDD o número é aceito como informado, mas sem
+ * formato internacional — não se inventa a região do cliente.
+ */
+export function normalizarTelefoneBrasileiro(texto: string): TelefoneBrasileiro | null {
+  if (/[a-zA-Z]/.test(texto)) return null;
+  let digitos = texto.replace(/\D/g, "");
+  if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith("55")) {
+    digitos = digitos.slice(2); // código do país
+  } else if ((digitos.length === 11 || digitos.length === 12) && digitos.startsWith("0")) {
+    digitos = digitos.slice(1); // zero de tronco nacional
+  }
+
+  let ddd: string | undefined;
+  let numero: string;
+  if (digitos.length === 10 || digitos.length === 11) {
+    ddd = digitos.slice(0, 2);
+    numero = digitos.slice(2);
+    if (!DDDS_VALIDOS.has(ddd)) return null;
+  } else if (digitos.length === 8 || digitos.length === 9) {
+    numero = digitos;
+  } else {
+    return null;
+  }
+
+  if (/^(\d)\1+$/.test(numero)) return null; // 99999-9999 e afins não são contato
+  let tipo: TelefoneBrasileiro["tipo"];
+  if (numero.length === 9) {
+    if (!numero.startsWith("9")) return null;
+    tipo = "celular";
+  } else {
+    if (!/^[2-5]/.test(numero)) return null;
+    tipo = "fixo";
+  }
+
+  const corte = numero.length === 9 ? 5 : 4;
+  const formatado = `${numero.slice(0, corte)}-${numero.slice(corte)}`;
+  return {
+    ddd,
+    numero,
+    tipo,
+    exibicao: ddd ? `(${ddd}) ${formatado}` : formatado,
+    e164: ddd ? `+55${ddd}${numero}` : undefined,
+  };
+}
+
 function semAcentos(texto: string): string {
   return texto
     .normalize("NFD")
@@ -172,6 +249,7 @@ type EtapaColeta =
   | "nome_titular"
   | "cpf_titular"
   | "cidade"
+  | "telefone_contato"
   | "dependentes"
   | "forma_pagamento";
 
@@ -180,6 +258,7 @@ interface DadosColeta {
   nomeTitular?: string;
   cpfTitular?: string;
   cidade?: string;
+  telefoneContato?: TelefoneBrasileiro;
   dependentes: string[];
   formaPagamento?: "boleto_pix" | "pix_automatico";
 }
@@ -357,9 +436,25 @@ export class AtendimentoFuneraria {
       case "cidade": {
         if (texto.length < 2) return responder("Me passa o nome da sua cidade, por favor.");
         this.dados.cidade = texto;
+        this.etapa = "telefone_contato";
+        return responder(
+          "Agora me passa o WhatsApp de contato do titular, com DDD — é para esse número que mando o boleto ou o Pix todo mês. Ex.: (33) 99999-8888."
+        );
+      }
+      case "telefone_contato": {
+        const telefone = normalizarTelefoneBrasileiro(texto);
+        if (!telefone) {
+          // Número que não confere não vira contato: pede de novo, sem
+          // escalar e sem avançar a coleta com um telefone inutilizável.
+          return responder(
+            "Esse número não conferiu. Me manda o WhatsApp de contato com DDD, por favor? Ex.: (33) 99999-8888 — celular tem 9 dígitos e começa com 9."
+          );
+        }
+        this.dados.telefoneContato = telefone;
         this.etapa = "dependentes";
         return responder(
-          `O plano ${plano!.nome} cobre o titular + até ${plano!.maxDependentes} dependentes. ` +
+          `Anotado: ${telefone.exibicao}. ` +
+            `O plano ${plano!.nome} cobre o titular + até ${plano!.maxDependentes} dependentes. ` +
             "Me passa o nome completo de um dependente de cada vez. Se não for incluir ninguém, é só responder \"nenhum\"."
         );
       }
@@ -436,6 +531,7 @@ export class AtendimentoFuneraria {
       "Confere comigo se está tudo certo:",
       `• Plano: ${plano.nome} — ${formatarValor(plano.valorMensal)}/mês`,
       `• Titular: ${this.dados.nomeTitular} (${this.dados.cidade})`,
+      `• WhatsApp de contato: ${this.dados.telefoneContato!.exibicao}`,
       `• Dependentes: ${dependentes}`,
       `• Pagamento: ${pagamento}`,
       `• ${EMPRESA_FUNERARIA.carencia}`,
