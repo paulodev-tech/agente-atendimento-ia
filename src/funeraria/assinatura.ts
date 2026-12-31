@@ -1,0 +1,536 @@
+/**
+ * IA de WhatsApp da Funerária e Assistencial Bom Jesus — MODO DE TESTE.
+ *
+ * Desenho aprovado pelo Paulo em 30/12/2026: o site é vitrine e a
+ * assinatura dos planos novos é só pelo WhatsApp com IA. A IA explica os
+ * planos, tira dúvidas, coleta os dados, fecha a assinatura e — quando o
+ * sistema interno mudar de casa (servidor próprio, com as chaves do Inter
+ * no cofre certo) — gera a cobrança no Inter e manda boleto/Pix todo mês.
+ *
+ * Enquanto isso, este módulo roda 100% simulado:
+ * - nenhum cliente de verdade é respondido (não está ligado a número nenhum);
+ * - nenhuma cobrança real é gerada e nenhum dado real é gravado — o
+ *   registro da intenção guarda só plano, quantidade de dependentes e forma
+ *   de pagamento, sem nome, CPF ou telefone;
+ * - o envio real depende da credencial oficial do WhatsApp da empresa
+ *   (WhatsApp Cloud API, ver src/whatsapp/enviador.ts) e da mudança de casa
+ *   do sistema. Nada de biblioteca não oficial.
+ *
+ * Regras que não mudam:
+ * - falecimento/urgência NUNCA é tratado como venda: acolhe e escala para
+ *   uma pessoa na hora;
+ * - pedido de atendente humano, reclamação e mensagem não entendida
+ *   também escalam na hora;
+ * - convênio é desconto direto no parceiro apresentando a carteirinha,
+ *   SEM percentual — percentual nenhum foi confirmado, nunca inventar;
+ * - tabela final aprovada em 30/12/2026: preços atuais (Essencial R$ 35,
+ *   Familiar R$ 59,90, Premium R$ 89,90), benefícios antigos restaurados
+ *   e SEM idade máxima; carência de 90 dias para morte natural e cobertura
+ *   imediata em caso de acidente.
+ */
+import { pediuFalarComHumano } from "../services/classificadorService";
+import { EnviadorSimulado, EnviadorWhatsApp } from "../whatsapp/enviador";
+
+export interface PlanoFuneraria {
+  id: "essencial" | "familiar" | "premium";
+  nome: string;
+  valorMensal: number;
+  maxDependentes: number;
+  beneficios: string;
+}
+
+export const PLANOS_FUNERARIA: PlanoFuneraria[] = [
+  {
+    id: "essencial",
+    nome: "Essencial",
+    valorMensal: 35,
+    maxDependentes: 3,
+    beneficios:
+      "titular + até 3 dependentes, traslado até 200 km, velório até 12 horas, urna padrão, ornamentação simples, carro fúnebre dentro da cidade, apoio com documentação, preparação do corpo, sepultamento, atendimento 24 horas, rede de convênios, kit lanche e taxa de sepultamento inclusos",
+  },
+  {
+    id: "familiar",
+    nome: "Familiar",
+    valorMensal: 59.9,
+    maxDependentes: 5,
+    beneficios:
+      "titular + até 5 dependentes, traslado até 500 km, velório até 24 horas, urna padrão familiar, ornamentação intermediária com coroa de flores, paramentos completos (véu, castiçais e livro de presença), carro fúnebre, preparação, sepultamento, documentação, atendimento 24 horas prioritário, rede de convênios, kit lanche e taxa de sepultamento, clube de benefícios e carteirinha digital",
+  },
+  {
+    id: "premium",
+    nome: "Premium",
+    valorMensal: 89.9,
+    maxDependentes: 8,
+    beneficios:
+      "titular + até 8 dependentes incluindo sogros/agregados, traslado até 650 km, velório até 24 horas, urna superior em madeira nobre, ornamentação completa, paramentos completos, carro fúnebre, preparação, sepultamento, documentação, atendimento 24 horas prioritário, rede de convênios, kit lanche e taxa de sepultamento, clube de benefícios completo, carteirinha digital e prioridade",
+  },
+];
+
+export const EMPRESA_FUNERARIA = {
+  nome: "Funerária e Assistencial Bom Jesus",
+  whatsappPlantao: "(33) 99929-9597",
+  unidades: [
+    "Bom Jesus do Galho: Rua Vital Martins Bueno, 776, Centro",
+    "Pingo D'Água: Rua Minas Gerais, 40, São Sebastião",
+  ],
+  carencia:
+    "Para morte natural, a carência é de 90 dias contados da assinatura. Em caso de acidente, a cobertura é imediata.",
+  convenios:
+    "Quem tem plano apresenta a carteirinha nos parceiros do clube de benefícios (médicos, laboratórios, farmácias e outros, em Bom Jesus do Galho, Pingo D'Água, Córrego Novo e Caratinga) e recebe o desconto direto lá no parceiro, na hora do atendimento.",
+  pagamento:
+    "A mensalidade é paga todo mês por boleto com Pix (dá para pagar na lotérica, no banco ou pelo Pix do celular) ou por Pix Automático, em que você autoriza uma vez e o banco debita sozinho no dia combinado. Eu mando o boleto ou o Pix aqui no WhatsApp todo mês.",
+} as const;
+
+export function formatarValor(valor: number): string {
+  return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+export function textoPlanos(): string {
+  const linhas = PLANOS_FUNERARIA.map(
+    (p) => `• ${p.nome}: ${formatarValor(p.valorMensal)}/mês — ${p.beneficios}.`
+  );
+  return [
+    "Nossos planos mensais são estes:",
+    ...linhas,
+    EMPRESA_FUNERARIA.carencia,
+    "Quer assinar algum deles por aqui mesmo? É só me dizer qual.",
+  ].join("\n");
+}
+
+/** Valida CPF pelos dígitos verificadores. Aceita com ou sem pontuação. */
+export function cpfValido(cpf: string): boolean {
+  const digitos = cpf.replace(/\D/g, "");
+  if (digitos.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(digitos)) return false;
+  const conferir = (tamanho: number): boolean => {
+    let soma = 0;
+    for (let i = 0; i < tamanho; i++) soma += Number(digitos[i]) * (tamanho + 1 - i);
+    const resto = (soma * 10) % 11;
+    return (resto === 10 ? 0 : resto) === Number(digitos[tamanho]);
+  };
+  return conferir(9) && conferir(10);
+}
+
+function semAcentos(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+// Falecimento/urgência: acolher e escalar, nunca vender. Os padrões evitam
+// a dúvida de carência ("morte natural") e a de benefício ("velório de
+// quantas horas?"), que são perguntas normais sobre o plano.
+const FALECIMENTO: RegExp[] = [
+  /\b(faleceu|morreu|falecimento|obito|veio a obito)\b/,
+  /\b(acabou de morrer|morreu agora|faleceu agora|faleceu hoje|morreu hoje)\b/,
+  /\b(preciso|precisamos) de (um |uma )?(velorio|funeral|enterro|sepultamento)\b/,
+  /\b(buscar|remover|trasladar) o corpo\b/,
+  /\b(meu|minha) (pai|mae|marido|esposa|filho|filha|irmao|irma|avo|tio|tia) (faleceu|morreu)\b/,
+];
+
+const RECLAMACAO: RegExp[] = [
+  /\b(reclamacao|reclamar|problema|pessimo|horrivel|vergonha|descaso)\b/,
+  /\b(nao funcionou|nao foi atendido|nao me atenderam|cobranca errada|cobraram errado)\b/,
+];
+
+export type EstadoConversa =
+  | "inicio"
+  | "coletando"
+  | "aguardando_confirmacao"
+  | "concluido_teste"
+  | "escalado_humano";
+
+export type MotivoEscalacao = "falecimento" | "pedido_humano" | "reclamacao" | "nao_entendido";
+
+export interface RespostaFuneraria {
+  resposta: string;
+  estado: EstadoConversa;
+  escalado: boolean;
+  motivoEscalacao?: MotivoEscalacao;
+  /** Protocolo fictício quando a intenção de assinatura é registrada (teste). */
+  protocoloTeste?: string;
+}
+
+/**
+ * Registro da intenção em modo de teste: só agregados, sem dado pessoal.
+ * Quando o sistema mudar de casa, este registro vira a criação real do
+ * cliente/contrato no sistema interno e a cobrança no Inter.
+ */
+export interface IntencaoAssinaturaTeste {
+  protocolo: string;
+  planoId: PlanoFuneraria["id"];
+  quantidadeDependentes: number;
+  formaPagamento: "boleto_pix" | "pix_automatico";
+  modo: "teste";
+  criadoEm: string;
+}
+
+type EtapaColeta =
+  | "plano"
+  | "nome_titular"
+  | "cpf_titular"
+  | "cidade"
+  | "dependentes"
+  | "forma_pagamento";
+
+interface DadosColeta {
+  plano?: PlanoFuneraria;
+  nomeTitular?: string;
+  cpfTitular?: string;
+  cidade?: string;
+  dependentes: string[];
+  formaPagamento?: "boleto_pix" | "pix_automatico";
+}
+
+const SAUDACAO_ISOLADA =
+  /^(bom dia|boa tarde|boa noite|ola|oi|opa|e ai|hey|hello)[\s!.,]*$/;
+
+function planoCitado(t: string): PlanoFuneraria | undefined {
+  return PLANOS_FUNERARIA.find((p) => t.includes(p.id));
+}
+
+/**
+ * Uma conversa com a IA da funerária (simulada). Cada cliente teria a sua;
+ * aqui o estado fica em memória, só para teste/demonstração.
+ */
+export class AtendimentoFuneraria {
+  estado: EstadoConversa = "inicio";
+  readonly intencoesTeste: IntencaoAssinaturaTeste[] = [];
+  private etapa: EtapaColeta = "plano";
+  private dados: DadosColeta = { dependentes: [] };
+
+  responder(textoBruto: string): RespostaFuneraria {
+    const texto = textoBruto.trim();
+    const t = semAcentos(texto);
+
+    // Escalações vencem qualquer etapa, inclusive no meio da coleta:
+    // ninguém fica preso no robô, e falecimento nunca vira venda.
+    if (FALECIMENTO.some((p) => p.test(t))) {
+      this.estado = "escalado_humano";
+      return {
+        estado: this.estado,
+        escalado: true,
+        motivoEscalacao: "falecimento",
+        resposta:
+          "Sinto muito pela sua perda. Receba nosso abraço neste momento difícil. " +
+          `Já estou passando você para uma pessoa da nossa equipe, que te atende agora por aqui. Se preferir ligar, nosso plantão é 24 horas: ${EMPRESA_FUNERARIA.whatsappPlantao}.`,
+      };
+    }
+    if (pediuFalarComHumano(texto)) {
+      this.estado = "escalado_humano";
+      return {
+        estado: this.estado,
+        escalado: true,
+        motivoEscalacao: "pedido_humano",
+        resposta:
+          "Claro, já te passo para uma pessoa da nossa equipe, que continua o atendimento daqui. Só um instante.",
+      };
+    }
+    if (RECLAMACAO.some((p) => p.test(t))) {
+      this.estado = "escalado_humano";
+      return {
+        estado: this.estado,
+        escalado: true,
+        motivoEscalacao: "reclamacao",
+        resposta:
+          "Sinto muito por isso. Já passei seu caso para o responsável, que te responde em seguida por aqui.",
+      };
+    }
+
+    if (this.estado === "aguardando_confirmacao") return this.confirmar(t);
+    if (this.estado === "coletando") return this.coletar(texto, t);
+    return this.inicio(t);
+  }
+
+  private inicio(t: string): RespostaFuneraria {
+    const responder = (resposta: string): RespostaFuneraria => ({
+      resposta,
+      estado: this.estado,
+      escalado: false,
+    });
+
+    if (SAUDACAO_ISOLADA.test(t)) {
+      // Saudação isolada não escala: responde curto e puxa o assunto.
+      return responder(
+        `Olá! Aqui é da ${EMPRESA_FUNERARIA.nome}. Posso te explicar nossos planos, tirar dúvidas ou te ajudar a assinar por aqui mesmo. Como posso ajudar?`
+      );
+    }
+    if (/\b(convenio|convenios|desconto|clube de beneficios|parceiro|parceiros|carteirinha)\b/.test(t)) {
+      return responder(
+        `${EMPRESA_FUNERARIA.convenios} Quer que eu te explique os planos que dão direito à carteirinha?`
+      );
+    }
+    if (/\b(carencia|quando comeca|quando vale|morte natural|acidente)\b/.test(t)) {
+      return responder(EMPRESA_FUNERARIA.carencia);
+    }
+    if (/\b(como paga|como pago|pagamento|boleto|pix|mensalidade)\b/.test(t) && !/\b(assinar|quero|contratar)\b/.test(t)) {
+      return responder(EMPRESA_FUNERARIA.pagamento);
+    }
+    if (/\b(dependente|dependentes|quantas pessoas|familia toda)\b/.test(t) && !/\b(assinar|quero|contratar)\b/.test(t)) {
+      return responder(
+        "Depende do plano: o Essencial cobre o titular + até 3 dependentes, o Familiar + até 5 e o Premium + até 8, incluindo sogros/agregados no Premium. " +
+          "Quer assinar algum deles? É só me dizer qual."
+      );
+    }
+    if (/\b(endereco|onde fica|unidade|unidades|telefone|plantao)\b/.test(t)) {
+      return responder(
+        `Temos duas unidades: ${EMPRESA_FUNERARIA.unidades.join("; ")}. ` +
+          `Nosso plantão é 24 horas, todos os dias, no WhatsApp ${EMPRESA_FUNERARIA.whatsappPlantao}.`
+      );
+    }
+
+    const plano = planoCitado(t);
+    if (/\b(assinar|contratar|quero o plano|quero um plano|fazer o plano|fechar)\b/.test(t) || (plano && /\b(quero|esse|vou de)\b/.test(t))) {
+      this.estado = "coletando";
+      this.dados = { dependentes: [] };
+      if (plano) {
+        this.dados.plano = plano;
+        this.etapa = "nome_titular";
+        return responder(
+          `Ótimo! O plano ${plano.nome} é ${formatarValor(plano.valorMensal)}/mês, com ${plano.beneficios}. ` +
+            "Para assinar, me passa seu nome completo, por favor."
+        );
+      }
+      this.etapa = "plano";
+      return responder(`${textoPlanos()}\n\nQual deles você quer assinar?`);
+    }
+    if (plano || /\b(plano|planos|preco|quanto custa|valor|valores)\b/.test(t)) {
+      return responder(textoPlanos());
+    }
+
+    // Não entendeu: escala em vez de responder no chute.
+    this.estado = "escalado_humano";
+    return {
+      estado: this.estado,
+      escalado: true,
+      motivoEscalacao: "nao_entendido",
+      resposta:
+        "Recebi sua mensagem e já passei para nossa equipe, que te responde em seguida. " +
+        `Se for urgência, nosso plantão é 24 horas: ${EMPRESA_FUNERARIA.whatsappPlantao}.`,
+    };
+  }
+
+  private coletar(texto: string, t: string): RespostaFuneraria {
+    const responder = (resposta: string): RespostaFuneraria => ({
+      resposta,
+      estado: this.estado,
+      escalado: false,
+    });
+    const plano = this.dados.plano;
+
+    switch (this.etapa) {
+      case "plano": {
+        const escolhido = planoCitado(t);
+        if (!escolhido) {
+          return responder(
+            "Não entendi qual plano você quer. Temos Essencial (R$ 35,00/mês), Familiar (R$ 59,90/mês) e Premium (R$ 89,90/mês). Qual deles?"
+          );
+        }
+        this.dados.plano = escolhido;
+        this.etapa = "nome_titular";
+        return responder(
+          `Plano ${escolhido.nome}, ${formatarValor(escolhido.valorMensal)}/mês. Para assinar, me passa seu nome completo, por favor.`
+        );
+      }
+      case "nome_titular": {
+        if (texto.split(/\s+/).filter(Boolean).length < 2) {
+          return responder("Preciso do nome completo do titular, com nome e sobrenome. Pode me passar?");
+        }
+        this.dados.nomeTitular = texto;
+        this.etapa = "cpf_titular";
+        return responder(
+          `Obrigado, ${texto.split(" ")[0]}. Agora me passa o CPF do titular, só os números ou com pontuação, como preferir.`
+        );
+      }
+      case "cpf_titular": {
+        if (!cpfValido(texto)) {
+          return responder(
+            "Esse CPF não conferiu. Confere os números e me manda de novo, por favor? São 11 dígitos."
+          );
+        }
+        this.dados.cpfTitular = texto.replace(/\D/g, "");
+        this.etapa = "cidade";
+        return responder("CPF conferido. Em qual cidade você mora?");
+      }
+      case "cidade": {
+        if (texto.length < 2) return responder("Me passa o nome da sua cidade, por favor.");
+        this.dados.cidade = texto;
+        this.etapa = "dependentes";
+        return responder(
+          `O plano ${plano!.nome} cobre o titular + até ${plano!.maxDependentes} dependentes. ` +
+            "Me passa o nome completo de um dependente de cada vez. Se não for incluir ninguém, é só responder \"nenhum\"."
+        );
+      }
+      case "dependentes": {
+        const troca = t.match(/\btrocar para (essencial|familiar|premium)\b/);
+        if (troca) {
+          const novo = PLANOS_FUNERARIA.find((p) => p.id === troca[1])!;
+          if (this.dados.dependentes.length > novo.maxDependentes) {
+            return responder(
+              `O plano ${novo.nome} cobre até ${novo.maxDependentes} dependentes e você já incluiu ${this.dados.dependentes.length}. ` +
+                `Quer seguir no plano ${plano!.nome}? Responda "pronto" ou me passe o próximo nome.`
+            );
+          }
+          this.dados.plano = novo;
+          return responder(
+            `Trocado para o plano ${novo.nome}, ${formatarValor(novo.valorMensal)}/mês, com até ${novo.maxDependentes} dependentes. ` +
+              "Me passa o próximo nome, ou responda \"pronto\" se forem só esses."
+          );
+        }
+        if (/^(nenhum|nenhuma|pronto|so isso|acabou|nao|não)[\s!.]*$/.test(t)) {
+          this.etapa = "forma_pagamento";
+          return responder(
+            "Combinado. Como você prefere pagar a mensalidade: boleto com Pix todo mês, ou Pix Automático (autoriza uma vez e o banco debita sozinho)?"
+          );
+        }
+        if (this.dados.dependentes.length >= plano!.maxDependentes) {
+          // Limite do plano é regra, não sugestão: recusa e oferece o próximo.
+          const proximo = PLANOS_FUNERARIA.find((p) => p.maxDependentes > plano!.maxDependentes);
+          return responder(
+            `O plano ${plano!.nome} cobre até ${plano!.maxDependentes} dependentes, e você já incluiu ${this.dados.dependentes.length}. ` +
+              (proximo
+                ? `Se quiser incluir mais gente, o plano ${proximo.nome} (${formatarValor(proximo.valorMensal)}/mês) cobre até ${proximo.maxDependentes} dependentes — é só responder "trocar para ${proximo.nome}". ` +
+                  "Ou responda \"pronto\" para seguir com o plano atual."
+                : "Responda \"pronto\" para seguir.")
+          );
+        }
+        if (texto.split(/\s+/).filter(Boolean).length < 2) {
+          return responder("Preciso do nome completo do dependente, com nome e sobrenome. Pode me passar?");
+        }
+        this.dados.dependentes.push(texto);
+        const restam = plano!.maxDependentes - this.dados.dependentes.length;
+        return responder(
+          restam > 0
+            ? `Dependente incluído (${this.dados.dependentes.length} de ${plano!.maxDependentes}). Me passa o próximo nome, ou responda "pronto" se forem só esses.`
+            : `Dependente incluído. Você completou os ${plano!.maxDependentes} dependentes do plano ${plano!.nome}. Responda "pronto" para seguir.`
+        );
+      }
+      case "forma_pagamento": {
+        if (/\b(automatico|debita|sozinho)\b/.test(t)) {
+          this.dados.formaPagamento = "pix_automatico";
+        } else if (/\b(boleto|pix)\b/.test(t)) {
+          this.dados.formaPagamento = "boleto_pix";
+        } else {
+          return responder(
+            "Não entendi a forma de pagamento. Você prefere boleto com Pix todo mês ou Pix Automático?"
+          );
+        }
+        this.estado = "aguardando_confirmacao";
+        return responder(this.resumo());
+      }
+    }
+  }
+
+  private resumo(): string {
+    const plano = this.dados.plano!;
+    const dependentes = this.dados.dependentes.length
+      ? this.dados.dependentes.join(", ")
+      : "nenhum";
+    const pagamento =
+      this.dados.formaPagamento === "pix_automatico"
+        ? "Pix Automático"
+        : "boleto com Pix todo mês";
+    return [
+      "Confere comigo se está tudo certo:",
+      `• Plano: ${plano.nome} — ${formatarValor(plano.valorMensal)}/mês`,
+      `• Titular: ${this.dados.nomeTitular} (${this.dados.cidade})`,
+      `• Dependentes: ${dependentes}`,
+      `• Pagamento: ${pagamento}`,
+      `• ${EMPRESA_FUNERARIA.carencia}`,
+      "Posso fechar a assinatura assim? Responda \"sim\" para confirmar ou \"não\" para corrigir.",
+    ].join("\n");
+  }
+
+  private confirmar(t: string): RespostaFuneraria {
+    if (/^(sim|confirmo|confirmado|pode|isso|certo|ok)[\s!.]*$/.test(t)) {
+      const plano = this.dados.plano!;
+      const protocolo = `TESTE-${String(this.intencoesTeste.length + 1).padStart(4, "0")}`;
+      // Modo de teste: registra só a intenção agregada, sem dado pessoal e
+      // sem gerar cobrança. Na casa nova, aqui nascem cliente, contrato e
+      // a cobrança no Inter, e a IA manda o boleto/Pix nesta conversa.
+      this.intencoesTeste.push({
+        protocolo,
+        planoId: plano.id,
+        quantidadeDependentes: this.dados.dependentes.length,
+        formaPagamento: this.dados.formaPagamento!,
+        modo: "teste",
+        criadoEm: new Date().toISOString(),
+      });
+      this.estado = "concluido_teste";
+      return {
+        estado: this.estado,
+        escalado: false,
+        protocoloTeste: protocolo,
+        resposta:
+          `Assinatura registrada! Protocolo ${protocolo}. ` +
+          `Todo mês eu te mando aqui o ${this.dados.formaPagamento === "pix_automatico" ? "aviso do Pix Automático" : "boleto com Pix"} de ${formatarValor(plano.valorMensal)}. ` +
+          `Qualquer dúvida, é só chamar. Nosso plantão é 24 horas: ${EMPRESA_FUNERARIA.whatsappPlantao}.`,
+      };
+    }
+    if (/^(nao|não|corrigir|errado)[\s!.]*$/.test(t)) {
+      this.estado = "inicio";
+      this.dados = { dependentes: [] };
+      return {
+        estado: this.estado,
+        escalado: false,
+        resposta:
+          "Sem problema, não fechei nada. Me conta o que você quer corrigir, ou me diga qual plano quer assinar que a gente começa de novo.",
+      };
+    }
+    return {
+      estado: this.estado,
+      escalado: false,
+      resposta: "Só para confirmar: posso fechar a assinatura do jeito que resumi? Responda \"sim\" ou \"não\".",
+    };
+  }
+}
+
+/**
+ * Texto do lembrete mensal que a IA mandaria com o boleto/Pix.
+ * O envio de verdade depende de duas coisas que ainda não existem: o
+ * sistema na casa nova gerando a cobrança no Inter e a credencial oficial
+ * do WhatsApp da empresa. Aqui é só o texto, para teste e aprovação.
+ */
+export function textoLembreteMensal(dados: {
+  nome: string;
+  plano: PlanoFuneraria;
+  vencimento: string; // "DD/MM/AAAA", como o cliente lê
+  formaPagamento: "boleto_pix" | "pix_automatico";
+  linkBoleto?: string;
+  codigoPix?: string;
+}): string {
+  const primeiroNome = dados.nome.split(" ")[0];
+  const valor = formatarValor(dados.plano.valorMensal);
+  if (dados.formaPagamento === "pix_automatico") {
+    return (
+      `Olá, ${primeiroNome}! Passando para avisar que a mensalidade do seu plano ${dados.plano.nome}, ` +
+      `de ${valor}, será debitada pelo Pix Automático no dia ${dados.vencimento}. ` +
+      "Não precisa fazer nada. Qualquer dúvida, é só responder por aqui."
+    );
+  }
+  const linhas = [
+    `Olá, ${primeiroNome}! Chegou a mensalidade do seu plano ${dados.plano.nome}: ${valor}, com vencimento em ${dados.vencimento}.`,
+    "Você pode pagar pelo Pix ou pelo boleto, na lotérica ou no banco.",
+  ];
+  if (dados.linkBoleto) linhas.push(`Boleto: ${dados.linkBoleto}`);
+  if (dados.codigoPix) linhas.push(`Pix copia e cola: ${dados.codigoPix}`);
+  linhas.push("Depois de pagar, não precisa mandar comprovante: a baixa é automática. Obrigado!");
+  return linhas.join("\n");
+}
+
+/**
+ * Envia o lembrete mensal pelo enviador recebido. O padrão é o simulado —
+ * nenhum número real é acionado. Ligar o envio real é decisão de
+ * implantação (credencial oficial da empresa + sistema na casa nova),
+ * nunca um efeito colateral de chamar esta função.
+ */
+export async function enviarLembreteMensal(
+  para: string,
+  texto: string,
+  enviador: EnviadorWhatsApp = new EnviadorSimulado()
+): Promise<{ simulado: boolean; id?: string }> {
+  const resultado = await enviador.enviarTexto(para, texto);
+  return { simulado: resultado.simulado, id: resultado.id };
+}
