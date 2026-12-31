@@ -20,6 +20,7 @@ const ROTEIRO = [
   "Maria Exemplo da Silva",
   "529.982.247-25",
   "Bom Jesus do Galho",
+  "(33) 90000-0000",
   "João Exemplo da Silva",
   "Ana Exemplo da Silva",
   "Pedro Exemplo da Silva",
