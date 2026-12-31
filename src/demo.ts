@@ -11,7 +11,8 @@ import path from "path";
 // Mesma ordem do roteiro de demonstração: cumprimento, preço, agendamento
 // sem horário, agendamento com horário, pedido fora do expediente (não
 // confirma, informa o funcionamento do dia), confirmação, cancelamento,
-// reclamação, pedido de falar com humano e pergunta fora do escopo (os dois últimos escalam para humano).
+// reclamação, pedido de falar com humano e pergunta fora do escopo
+// (os dois últimos escalam para humano).
 const exemplos = [
   { cliente: "Maria Silva", texto: "Bom dia!" },
   { cliente: "Carlos Lima", texto: "Quanto custa o corte + barba?" },
