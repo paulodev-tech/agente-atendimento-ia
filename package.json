@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "demo": "tsx src/demo.ts",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --test src/**/*.test.ts",
+    "demo:funeraria": "tsx src/demo-funeraria.ts"
   },
   "keywords": ["nodejs", "typescript", "automacao", "ia", "atendimento", "api-rest"],
   "author": "Paulo Geovany da Silva Júnior",
