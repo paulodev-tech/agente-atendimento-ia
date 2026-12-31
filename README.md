@@ -18,22 +18,22 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
 - Painel web de demonstração em `/`, com botões de mensagens de exemplo (cumprimento, preço, agendamento, confirmação, cancelamento, reclamação, falar com humano e pergunta fora do escopo) para apresentar sem digitar
 - **Webhook oficial do WhatsApp (Meta / WhatsApp Cloud API)**: verificação `GET` com `hub.mode`/`hub.verify_token`/`hub.challenge`, recebimento `POST` no formato oficial (`entry/changes/value/messages`) respondido pelo mesmo motor de atendimento, deduplicação de reenvio da Meta, áudio/imagem escalando para humano e assinatura `X-Hub-Signature-256` opcional. Envio atrás de interface: **simulado por padrão** (teste/demo, sem rede) e real via Graph API só com `WHATSAPP_MODO_ENVIO=real` + credenciais no ambiente — nada de biblioteca não oficial de WhatsApp Web, que arrisca banir o número do cliente
-- **Vertical de funerária/assistencial em modo teste** (`src/funeraria/` + `empresa.funeraria.json`): explica os planos mensais com benefícios e carência, conduz a assinatura guiada (plano, titular com validação de CPF pelos dígitos verificadores, cidade, WhatsApp de contato com validação de telefone brasileiro — DDD existente, celular com 9 dígitos, aceita com/sem +55 e formata o número para o cliente conferir no resumo, pedindo correção em vez de aceitar qualquer texto —, dependentes respeitando o limite de cada plano, forma de pagamento boleto com Pix ou Pix Automático, resumo e confirmação com protocolo de teste), responde sobre rede de convênios sem inventar percentual de desconto e **escala na hora para uma pessoa** em caso de óbito/urgência, pedido de atendente, reclamação ou mensagem não entendida — inclusive no meio da coleta de dados. A intenção registrada guarda só plano, quantidade de dependentes e forma de pagamento, sem nome, CPF ou telefone; nenhuma cobrança real é gerada
+- **Vertical de funerária/assistencial em modo teste** (`src/funeraria/` + `empresa.funeraria.json`): explica os planos mensais com benefícios e carência, conduz a assinatura guiada (plano, titular com validação de CPF pelos dígitos verificadores, cidade, WhatsApp de contato com validação de telefone brasileiro — DDD existente, celular com 9 dígitos, aceita com/sem +55 e formata o número para o cliente conferir no resumo, pedindo correção em vez de aceitar qualquer texto —, dependentes respeitando o limite de cada plano, forma de pagamento boleto com Pix ou Pix Automático, resumo e confirmação com protocolo de teste), responde sobre rede de convênios sem inventar percentual de desconto, explica **dúvidas de boleto registrado aparecendo no aplicativo do banco (DDA)** — é do plano, em nome da empresa, pode pagar pelo aplicativo ou pelo carnê uma vez só por mês, comprovante no WhatsApp para a baixa, sem multa/juros até 60 dias depois do vencimento, vencimento antigo cancelado não se paga e valem os novos de dia 10; pagamento duplicado, baixa específica e boleto não reconhecido escalam para a equipe conferir, sem confirmar baixa sem sistema e sem pedir CPF/senha/código — e **escala na hora para uma pessoa** em caso de óbito/urgência, pedido de atendente, reclamação ou mensagem não entendida — inclusive no meio da coleta de dados. A intenção registrada guarda só plano, quantidade de dependentes e forma de pagamento, sem nome, CPF ou telefone; nenhuma cobrança real é gerada. Ao confirmar, a conversa monta ainda o **payload validado da ponte com o sistema interno** (ver seção própria abaixo), com entrega simulada e idempotente
 
 ## IA opcional, demo sem chave paga
 Sem nenhuma chave, o agente roda em **modo demo com regras** — é assim que a demonstração e os testes funcionam, sem custo. Com `OPENAI_API_KEY` ou `GEMINI_API_KEY` no ambiente, a classificação usa IA; se a chamada falhar, volta automaticamente para as regras, sem quebrar o fluxo.
 
-> **Transparência:** os dados da demonstração são fictícios, o armazenamento é em memória e nenhum cliente real usa este projeto ainda. O canal oficial do WhatsApp já está implementado e testado com envio simulado; ligar num número real é configuração de ambiente na implantação (ver `.env.example`), sem mexer no código.
+> **Transparência:** os dados da demonstração são fictícios, o armazenamento é em memória e nenhum cliente real usa este projeto ainda. O canal oficial do WhatsApp já está implementado e testado com envio simulado; ligar num número real é configuração de ambiente na implantação (ver `.env.example`), sem mexer no código. A suíte automatizada está em **86/86 testes** (`npm test`), incluindo a ponte com o sistema interno e as dúvidas de boleto/DDA em modo teste.
 
 ## Como rodar
 ```bash
 npm install
 npm run demo   # mensagens de exemplo no terminal, com a empresa fictícia de empresa.exemplo.json
-npm run demo:funeraria -- --roteiro   # conversa pronta da vertical de funerária (dados fictícios)
+npm run demo:funeraria -- --roteiro   # conversa pronta da funerária + payload da ponte e entrega simulada (dados fictícios)
 npm run demo:funeraria                # conversa interativa no terminal, como cliente da funerária
 EMPRESA_CONFIG=empresa.exemplo.json npm run dev   # painel em http://localhost:3000 já com a empresa fictícia da demonstração
 npm run dev    # sobe a API e o painel em http://localhost:3000 (genérico, sem empresa configurada)
-npm test       # testes automatizados
+npm test       # testes automatizados (86/86)
 ```
 
 ## Configurar para uma empresa
@@ -79,6 +79,34 @@ Registro e relatório para a empresa
 
 ## Conectar no WhatsApp oficial de uma empresa
 O agente fala com a **WhatsApp Cloud API (Meta)** — o canal oficial, sem biblioteca não oficial de WhatsApp Web. Na implantação: subir o servidor com HTTPS público, cadastrar a URL `https://SEU-DOMINIO/webhooks/whatsapp` e o `WHATSAPP_VERIFY_TOKEN` no app da Meta, e só então ligar o envio real com `WHATSAPP_MODO_ENVIO=real`, `WHATSAPP_ACCESS_TOKEN` e `WHATSAPP_PHONE_NUMBER_ID` (passo a passo e variáveis no `.env.example`). Sem essas variáveis, tudo roda com envio simulado, como nos testes.
+
+## Ponte com o sistema interno da funerária (modo teste)
+Quando o cliente confirma a assinatura na conversa, os dados coletados viram um **payload validado** (`src/funeraria/payload-sistema.ts`) no contrato fixo que o sistema interno vai receber em `POST /ponte/assinatura-whatsapp`, com a chave compartilhada no cabeçalho `x-ponte-chave`:
+
+```json
+{
+  "referenciaExterna": "whatsapp-teste-TESTE-0001",
+  "origem": "whatsapp",
+  "modo": "teste",
+  "protocolo": "TESTE-0001",
+  "nome": "Maria Exemplo da Silva",
+  "cpf": "52998224725",
+  "telefone": "+5533900000000",
+  "cidade": "Bom Jesus do Galho",
+  "dependentes": [{ "nome": "João Exemplo da Silva" }],
+  "planoId": "essencial",
+  "formaPagamento": "boleto_pix",
+  "diaVencimento": 10,
+  "dataInicio": "2026-12-31"
+}
+```
+
+- `montarPayloadAssinatura(dados)` monta o payload a partir da conversa confirmada: referência externa estável derivada do protocolo, vencimento sempre dia 10, data de início hoje, CPF só com dígitos e telefone normalizado (e164 quando há DDD).
+- `validarPayloadAssinatura(payload)` confere o contrato campo a campo — plano e forma de pagamento fechados, CPF pelos dígitos verificadores, telefone brasileiro válido, dependentes dentro do limite do plano (Essencial 3, Familiar 5, Premium 8), referência sem espaços, data `AAAA-MM-DD` de verdade — e recusa com erro dizendo qual campo está inválido. Payload inválido nunca é entregue, nem no modo simulado.
+- A entrega fica atrás da interface `EntregadorPayloadSistema`. O padrão é o **`EntregadorSimuladoSistema`**: registra em memória, sem rede, e é **idempotente pela `referenciaExterna`** — entregar a mesma referência de novo devolve `jaExistia: true` sem duplicar o registro. Confirmar de novo na mesma conversa também não gera protocolo nem payload novo.
+- O **`EntregadorHttpSistema(url, chave, fetchImpl?)`** faz o POST JSON de verdade com o cabeçalho `x-ponte-chave`, mas **só existe se for construído explicitamente** com URL e chave por quem implanta: não há URL nem chave padrão no código, a chave nunca vai no corpo nem em mensagem de erro, e erro HTTP recusa com o status. Ligar a ponte é decisão de implantação, quando o sistema interno estiver na casa nova — igual ao envio real do WhatsApp.
+
+Para testar sem ligar nada: `npm run demo:funeraria -- --roteiro` roda a conversa fictícia completa e, no fim, mostra o payload JSON que seria entregue e a entrega simulada (duas vezes, para ver a idempotência). `npm test` cobre o payload da conversa, as validações recusando campo a campo, o limite de dependentes, a entrega simulada idempotente e a entrega HTTP com fetch falso (método, cabeçalho e corpo, sem rede).
 
 ## Próximos passos
 - Persistir em banco SQL e agenda com horários disponíveis
