@@ -16,6 +16,17 @@
  *   (WhatsApp Cloud API, ver src/whatsapp/enviador.ts) e da mudança de casa
  *   do sistema. Nada de biblioteca não oficial.
  *
+ * Ligação com o sistema interno, também em modo de teste: ao confirmar a
+ * assinatura, a conversa monta o payload validado do contrato fixo (ver
+ * payload-sistema.ts) que o sistema interno vai receber em
+ * `POST /ponte/assinatura-whatsapp` com a chave compartilhada no cabeçalho
+ * `x-ponte-chave`. Por aqui o payload só fica em memória
+ * (`ultimoPayloadSistema` e na resposta da confirmação) e a entrega padrão
+ * é a simulada, idempotente pela referência externa derivada do protocolo —
+ * confirmar de novo na mesma conversa não gera protocolo nem payload novo.
+ * A entrega HTTP só existe se alguém construir o entregador explicitamente
+ * com URL e chave na implantação; não há padrão neste código.
+ *
  * Regras que não mudam:
  * - falecimento/urgência NUNCA é tratado como venda: acolhe e escala para
  *   uma pessoa na hora;
@@ -23,13 +34,25 @@
  *   também escalam na hora;
  * - convênio é desconto direto no parceiro apresentando a carteirinha,
  *   SEM percentual — percentual nenhum foi confirmado, nunca inventar;
+ * - dúvida de boleto registrado aparecendo no aplicativo do banco (DDA)
+ *   é explicada e orientada (ver boletos.ts): é do plano, pode pagar pelo
+ *   aplicativo ou pelo carnê uma vez só, comprovante no WhatsApp para a
+ *   baixa; pagamento duplicado, baixa específica e boleto não
+ *   reconhecido escalam para a equipe, sem confirmar baixa sem sistema;
  * - tabela final aprovada em 30/12/2026: preços atuais (Essencial R$ 35,
  *   Familiar R$ 59,90, Premium R$ 89,90), benefícios antigos restaurados
  *   e SEM idade máxima; carência de 90 dias para morte natural e cobertura
  *   imediata em caso de acidente.
  */
 import { pediuFalarComHumano } from "../services/classificadorService";
+import { responderDuvidaBoleto } from "./boletos";
 import { EnviadorSimulado, EnviadorWhatsApp } from "../whatsapp/enviador";
+import {
+  montarPayloadAssinatura,
+  type PayloadAssinaturaSistema,
+} from "./payload-sistema";
+
+export type { PayloadAssinaturaSistema } from "./payload-sistema";
 
 export interface PlanoFuneraria {
   id: "essencial" | "familiar" | "premium";
@@ -219,7 +242,12 @@ export type EstadoConversa =
   | "concluido_teste"
   | "escalado_humano";
 
-export type MotivoEscalacao = "falecimento" | "pedido_humano" | "reclamacao" | "nao_entendido";
+export type MotivoEscalacao =
+  | "falecimento"
+  | "pedido_humano"
+  | "reclamacao"
+  | "nao_entendido"
+  | "pagamento_boleto";
 
 export interface RespostaFuneraria {
   resposta: string;
@@ -228,12 +256,19 @@ export interface RespostaFuneraria {
   motivoEscalacao?: MotivoEscalacao;
   /** Protocolo fictício quando a intenção de assinatura é registrada (teste). */
   protocoloTeste?: string;
+  /**
+   * Payload validado que seria entregue ao sistema interno na confirmação
+   * (modo de teste: fica em memória, entrega padrão é a simulada). Numa
+   * confirmação repetida, é o mesmo payload, sem duplicar nada.
+   */
+  payloadSistema?: PayloadAssinaturaSistema;
 }
 
 /**
  * Registro da intenção em modo de teste: só agregados, sem dado pessoal.
- * Quando o sistema mudar de casa, este registro vira a criação real do
- * cliente/contrato no sistema interno e a cobrança no Inter.
+ * O dado pessoal coletado vai só no payload da ponte (payload-sistema.ts),
+ * em memória; quando o sistema mudar de casa, é ele que vira a criação
+ * real do cliente/contrato no sistema interno e a cobrança no Inter.
  */
 export interface IntencaoAssinaturaTeste {
   protocolo: string;
@@ -274,9 +309,17 @@ function planoCitado(t: string): PlanoFuneraria | undefined {
  * Uma conversa com a IA da funerária (simulada). Cada cliente teria a sua;
  * aqui o estado fica em memória, só para teste/demonstração.
  */
+const CONFIRMACAO = /^(sim|confirmo|confirmado|pode|isso|certo|ok)[\s!.]*$/;
+
 export class AtendimentoFuneraria {
   estado: EstadoConversa = "inicio";
   readonly intencoesTeste: IntencaoAssinaturaTeste[] = [];
+  /**
+   * Último payload montado para o sistema interno nesta conversa (modo de
+   * teste, só em memória). `null` enquanto nenhuma assinatura foi
+   * confirmada; confirmação repetida não troca o payload.
+   */
+  ultimoPayloadSistema: PayloadAssinaturaSistema | null = null;
   private etapa: EtapaColeta = "plano";
   private dados: DadosColeta = { dependentes: [] };
 
@@ -307,6 +350,28 @@ export class AtendimentoFuneraria {
           "Claro, já te passo para uma pessoa da nossa equipe, que continua o atendimento daqui. Só um instante.",
       };
     }
+    // Dúvida de boleto registrado/DDA (boleto aparecendo no aplicativo do
+    // banco): explica e orienta sem sair da conversa; pagamento duplicado,
+    // baixa específica e boleto não reconhecido escalam para a equipe
+    // conferir. Ver boletos.ts. Vem antes da reclamação genérica para
+    // "paguei duas vezes" cair na orientação certa.
+    const duvidaBoleto = responderDuvidaBoleto(texto);
+    if (duvidaBoleto) {
+      if (duvidaBoleto.escalarHumano) {
+        this.estado = "escalado_humano";
+        return {
+          estado: this.estado,
+          escalado: true,
+          motivoEscalacao: "pagamento_boleto",
+          resposta: duvidaBoleto.resposta,
+        };
+      }
+      return {
+        estado: this.estado,
+        escalado: false,
+        resposta: duvidaBoleto.resposta + this.retomarConversa(),
+      };
+    }
     if (RECLAMACAO.some((p) => p.test(t))) {
       this.estado = "escalado_humano";
       return {
@@ -320,7 +385,45 @@ export class AtendimentoFuneraria {
 
     if (this.estado === "aguardando_confirmacao") return this.confirmar(t);
     if (this.estado === "coletando") return this.coletar(texto, t);
+    if (this.estado === "concluido_teste" && CONFIRMACAO.test(t) && this.ultimoPayloadSistema) {
+      // Confirmar de novo não duplica: mesmo protocolo, mesmo payload,
+      // nenhuma intenção nova — a referência externa é a idempotência.
+      const payload = this.ultimoPayloadSistema;
+      return {
+        estado: this.estado,
+        escalado: false,
+        protocoloTeste: payload.protocolo,
+        payloadSistema: payload,
+        resposta:
+          `Sua assinatura já estava registrada! Protocolo ${payload.protocolo}. ` +
+          "Não precisa confirmar de novo — está tudo certo por aqui. " +
+          `Qualquer dúvida, é só chamar. Nosso plantão é 24 horas: ${EMPRESA_FUNERARIA.whatsappPlantao}.`,
+      };
+    }
     return this.inicio(t);
+  }
+
+  /**
+   * Depois de responder uma dúvida no meio da coleta/confirmação, volta
+   * para a pergunta que estava aberta — a dúvida não cancela a assinatura
+   * nem avança etapa nenhuma.
+   */
+  private retomarConversa(): string {
+    if (this.estado === "aguardando_confirmacao") {
+      return "\n\nVoltando à assinatura: posso fechar do jeito que resumi? Responda \"sim\" ou \"não\".";
+    }
+    if (this.estado !== "coletando") return "";
+    const perguntas: Record<EtapaColeta, string> = {
+      plano: "qual plano você quer assinar?",
+      nome_titular: "me passa seu nome completo, por favor.",
+      cpf_titular: "me passa o CPF do titular, por favor.",
+      cidade: "em qual cidade você mora?",
+      telefone_contato: "me passa o WhatsApp de contato do titular, com DDD, por favor.",
+      dependentes: "me passa o próximo dependente, ou responda \"pronto\" se forem só esses.",
+      forma_pagamento:
+        "como você prefere pagar a mensalidade: boleto com Pix todo mês ou Pix Automático?",
+    };
+    return `\n\nVoltando à assinatura: ${perguntas[this.etapa]}`;
   }
 
   private inicio(t: string): RespostaFuneraria {
@@ -540,12 +643,28 @@ export class AtendimentoFuneraria {
   }
 
   private confirmar(t: string): RespostaFuneraria {
-    if (/^(sim|confirmo|confirmado|pode|isso|certo|ok)[\s!.]*$/.test(t)) {
+    if (CONFIRMACAO.test(t)) {
       const plano = this.dados.plano!;
       const protocolo = `TESTE-${String(this.intencoesTeste.length + 1).padStart(4, "0")}`;
-      // Modo de teste: registra só a intenção agregada, sem dado pessoal e
-      // sem gerar cobrança. Na casa nova, aqui nascem cliente, contrato e
-      // a cobrança no Inter, e a IA manda o boleto/Pix nesta conversa.
+      // Ponte com o sistema interno, em modo de teste: monta e valida o
+      // payload do contrato (referência estável derivada do protocolo,
+      // vencimento dia 10, início hoje) e guarda em memória. Nada é
+      // entregue de verdade aqui — a entrega padrão é a simulada, e a HTTP
+      // só existe se construída explicitamente na implantação. Na casa
+      // nova, é este payload que faz nascer cliente, contrato e a cobrança
+      // no Inter, e a IA manda o boleto/Pix nesta conversa.
+      const payloadSistema = montarPayloadAssinatura({
+        protocolo,
+        nome: this.dados.nomeTitular!,
+        cpf: this.dados.cpfTitular!,
+        telefone: this.dados.telefoneContato!.e164 ?? this.dados.telefoneContato!.exibicao,
+        cidade: this.dados.cidade!,
+        dependentes: this.dados.dependentes,
+        planoId: plano.id,
+        formaPagamento: this.dados.formaPagamento!,
+      });
+      // A intenção registrada continua só agregada, sem dado pessoal e sem
+      // gerar cobrança; o dado pessoal fica só no payload em memória.
       this.intencoesTeste.push({
         protocolo,
         planoId: plano.id,
@@ -554,11 +673,13 @@ export class AtendimentoFuneraria {
         modo: "teste",
         criadoEm: new Date().toISOString(),
       });
+      this.ultimoPayloadSistema = payloadSistema;
       this.estado = "concluido_teste";
       return {
         estado: this.estado,
         escalado: false,
         protocoloTeste: protocolo,
+        payloadSistema,
         resposta:
           `Assinatura registrada! Protocolo ${protocolo}. ` +
           `Todo mês eu te mando aqui o ${this.dados.formaPagamento === "pix_automatico" ? "aviso do Pix Automático" : "boleto com Pix"} de ${formatarValor(plano.valorMensal)}. ` +
