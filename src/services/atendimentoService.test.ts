@@ -228,6 +228,7 @@ test("reconhece pedido explícito de falar com humano", () => {
 });
 
 test("pedido de humano vence outra intenção; menção a atendente sem pedido, não", () => {
+  // Preço/agendamento na mesma mensagem não seguram o cliente no robô.
   assert.equal(
     classificarPorRegras("Quanto custa? Na verdade quero falar com um humano").intencao,
     "falar_com_humano"
@@ -236,6 +237,7 @@ test("pedido de humano vence outra intenção; menção a atendente sem pedido, 
     classificarPorRegras("Quero agendar às 9h, mas me passa para um atendente").intencao,
     "falar_com_humano"
   );
+  // Só citar o atendente não é pedir humano.
   assert.equal(
     classificarPorRegras("O atendente me ligou ontem, quero agendar às 9h").intencao,
     "agendamento"
@@ -252,6 +254,7 @@ test("pedido de humano escala com contexto e conta no relatório", async () => {
   assert.equal(a.intencao, "falar_com_humano");
   assert.equal(a.status, "escalado_humano");
   assert.match(a.respostaSugerida, /passo para uma pessoa da nossa equipe/);
+  // A mensagem original fica registrada para a equipe continuar com contexto.
   assert.match(a.texto, /horário de sábado/);
   const rel = gerarRelatorio(atendimentoRepository.listar());
   assert.equal(rel.porIntencao.falar_com_humano, 1);
@@ -271,4 +274,3 @@ test("texto de passar para humano é configurável por empresa", () => {
   assert.equal(r.status, "escalado_humano");
   assert.equal(r.resposta, "Pode deixar, Carlos! O pessoal da Barbearia Exemplo já te chama aqui.");
 });
-

@@ -127,7 +127,8 @@ export async function classificar(texto: string, referencia: Date = new Date()):
     const prompt =
       "Classifique a intenção da mensagem de um cliente em uma destas categorias: " +
       "agendamento, confirmacao, cancelamento, preco, reclamacao, cumprimento, falar_com_humano, outro. " +
-      "Cumprimento é só a saudação isolada, sem outro pedido na mensagem. Falar_com_humano é o cliente pedindo para falar com uma pessoa/atendente. " +
+      "Cumprimento é só a saudação isolada, sem outro pedido na mensagem. " +
+      "Falar_com_humano é o cliente pedindo para falar com uma pessoa/atendente. " +
       `Responda só com a categoria. Mensagem: "${texto}"`;
     let resposta = "";
     if (openai) {
