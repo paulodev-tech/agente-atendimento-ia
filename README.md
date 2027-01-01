@@ -15,6 +15,7 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 - Pedido explícito de falar com uma pessoa ("quero falar com um atendente", "me passa pra alguém", "não quero robô", só "atendente") **escala na hora**, vencendo qualquer outra intenção da mesma mensagem — o cliente não fica preso no robô, e a mensagem original fica registrada para a equipe continuar com contexto. Menção a atendente sem pedido ("o atendente me ligou ontem") não escala. O relatório conta esses pedidos separados de reclamação e de mensagem não entendida
 - Mensagem que o classificador não entende (confiança abaixo de 0,5) também escala para humano, em vez de o robô responder no chute
 - Cumprimento isolado ("bom dia", "olá") **não** escala: o agente responde curto e puxa o assunto ("Como posso ajudar?"), porque no WhatsApp quase toda conversa começa só com a saudação
+- Mensagem sem texto útil — vazia, só emoji ("👍") ou só pontuação ("???") — também **não** escala, e emoji sozinho não vira confirmação no chute: o agente pede para a pessoa escrever o que precisa (agendar, confirmar, cancelar ou contar um problema). Emoji acompanhado de texto ("👍 confirmo") segue o fluxo normal
 - Relatório com total, atendimentos por intenção/status e quantos aguardam humano
 - Painel web de demonstração em `/`, com botões de mensagens de exemplo (cumprimento, preço, agendamento, confirmação, cancelamento, reclamação, falar com humano e pergunta fora do escopo) para apresentar sem digitar
 - **Webhook oficial do WhatsApp (Meta / WhatsApp Cloud API)**: verificação `GET` com `hub.mode`/`hub.verify_token`/`hub.challenge`, recebimento `POST` no formato oficial (`entry/changes/value/messages`) respondido pelo mesmo motor de atendimento, deduplicação de reenvio da Meta, áudio/imagem escalando para humano e assinatura `X-Hub-Signature-256` opcional. Envio atrás de interface: **simulado por padrão** (teste/demo, sem rede) e real via Graph API só com `WHATSAPP_MODO_ENVIO=real` + credenciais no ambiente — nada de biblioteca não oficial de WhatsApp Web, que arrisca banir o número do cliente
@@ -23,7 +24,7 @@ Empresa pequena perde cliente porque demora para responder no WhatsApp, esquece 
 ## IA opcional, demo sem chave paga
 Sem nenhuma chave, o agente roda em **modo demo com regras** — é assim que a demonstração e os testes funcionam, sem custo. Com `OPENAI_API_KEY` ou `GEMINI_API_KEY` no ambiente, a classificação usa IA; se a chamada falhar, volta automaticamente para as regras, sem quebrar o fluxo.
 
-> **Transparência:** os dados da demonstração são fictícios, o armazenamento é em memória e nenhum cliente real usa este projeto ainda. O canal oficial do WhatsApp já está implementado e testado com envio simulado; ligar num número real é configuração de ambiente na implantação (ver `.env.example`), sem mexer no código. A suíte automatizada está em **86/86 testes** (`npm test`), incluindo a ponte com o sistema interno e as dúvidas de boleto/DDA em modo teste.
+> **Transparência:** os dados da demonstração são fictícios, o armazenamento é em memória e nenhum cliente real usa este projeto ainda. O canal oficial do WhatsApp já está implementado e testado com envio simulado; ligar num número real é configuração de ambiente na implantação (ver `.env.example`), sem mexer no código. A suíte automatizada está em **89/89 testes** (`npm test`), incluindo a ponte com o sistema interno e as dúvidas de boleto/DDA em modo teste.
 
 ## Como rodar
 ```bash
@@ -33,7 +34,7 @@ npm run demo:funeraria -- --roteiro   # conversa pronta da funerária + payload 
 npm run demo:funeraria                # conversa interativa no terminal, como cliente da funerária
 EMPRESA_CONFIG=empresa.exemplo.json npm run dev   # painel em http://localhost:3000 já com a empresa fictícia da demonstração
 npm run dev    # sobe a API e o painel em http://localhost:3000 (genérico, sem empresa configurada)
-npm test       # testes automatizados (86/86)
+npm test       # testes automatizados (89/89)
 ```
 
 ## Configurar para uma empresa
