@@ -16,6 +16,18 @@ import {
 /** Abaixo deste limiar o agente não entendeu a mensagem: quem responde é humano. */
 export const CONFIANCA_MINIMA = 0.5;
 
+/**
+ * Mensagem sem texto útil: vazia, só emoji ("👍", "😀") ou só pontuação
+ * ("???", "..."). Não tem pedido nenhum para classificar — e emoji sozinho
+ * é ambíguo demais para virar confirmação ou cancelamento no chute —, mas
+ * também não é caso de escalar para humano: basta pedir para a pessoa
+ * escrever o que precisa. Emoji acompanhado de texto ("👍 confirmo") tem
+ * letra e segue o fluxo normal de classificação.
+ */
+export function mensagemSemTextoUtil(texto: string): boolean {
+  return !/[\p{L}\p{N}]/u.test(texto);
+}
+
 /** Textos padrão; a empresa pode trocar qualquer um no arquivo de configuração. */
 const MENSAGENS_PADRAO: Record<ChaveMensagem, string> = {
   cumprimento: "Olá, {nome}! Como posso ajudar?",
@@ -161,15 +173,30 @@ export async function processarMensagem(
   // determinísticos, no uso real é o relógio do servidor.
   opcoes: { agora?: Date } = {}
 ): Promise<Atendimento> {
-  if (!mensagem.cliente?.trim() || !mensagem.texto?.trim()) {
-    throw new Error("cliente e texto são obrigatórios");
+  if (!mensagem.cliente?.trim()) {
+    throw new Error("cliente é obrigatório");
   }
-  const classificacao = await classificar(mensagem.texto, opcoes.agora);
-  const { status, resposta } = respostaPara(classificacao, mensagem.cliente, config);
+  const texto = typeof mensagem.texto === "string" ? mensagem.texto.trim() : "";
+  // Sem texto útil não há o que classificar (nem com IA): pede esclarecimento
+  // e aguarda a pessoa escrever, em vez de escalar ou adivinhar a intenção.
+  const semTextoUtil = mensagemSemTextoUtil(texto);
+  const classificacao: Classificacao = semTextoUtil
+    ? { intencao: "outro", confianca: 0.95, fonte: "regras" }
+    : await classificar(texto, opcoes.agora);
+  const { status, resposta }: { status: Atendimento["status"]; resposta: string } = semTextoUtil
+    ? {
+        status: "aguardando_resposta",
+        resposta:
+          `Olá, ${mensagem.cliente.trim().split(" ")[0]}! Recebi sua mensagem, mas ela veio ` +
+          "sem texto — só emoji ou símbolos — e não quero adivinhar o que você precisa. " +
+          "Pode me escrever o que você quer? Se for agendar, confirmar, cancelar ou se " +
+          "aconteceu algum problema, é só me contar aqui.",
+      }
+    : respostaPara(classificacao, mensagem.cliente, config);
   const atendimento: Atendimento = {
     id: `atd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     cliente: mensagem.cliente.trim(),
-    texto: mensagem.texto.trim(),
+    texto,
     canal: mensagem.canal?.trim() || "whatsapp",
     intencao: classificacao.intencao,
     confianca: classificacao.confianca,

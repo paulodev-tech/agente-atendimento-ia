@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classificarPorRegras, extrairDiaSemana, extrairHorario } from "./classificadorService";
-import { processarMensagem, gerarRelatorio, respostaPara } from "./atendimentoService";
+import { processarMensagem, gerarRelatorio, mensagemSemTextoUtil, respostaPara } from "./atendimentoService";
 import { atendimentoRepository } from "../repositories/atendimentoRepository";
 import { validarConfiguracao } from "../config/empresa";
 
@@ -273,4 +273,35 @@ test("texto de passar para humano é configurável por empresa", () => {
   );
   assert.equal(r.status, "escalado_humano");
   assert.equal(r.resposta, "Pode deixar, Carlos! O pessoal da Barbearia Exemplo já te chama aqui.");
+});
+
+test("mensagem só com emoji ou pontuação pede esclarecimento, sem escalar nem confirmar no chute", async () => {
+  for (const texto of ["👍👍", "😀", "???", "..."]) {
+    assert.equal(mensagemSemTextoUtil(texto), true, texto);
+  }
+  atendimentoRepository.limpar();
+  // "👍" sozinho é ambíguo: não vira confirmação nem chama humano.
+  const a = await processarMensagem({ cliente: "Maria Silva", texto: "👍" });
+  assert.equal(a.intencao, "outro");
+  assert.equal(a.status, "aguardando_resposta");
+  assert.match(a.respostaSugerida, /sem texto/);
+  assert.match(a.respostaSugerida, /Pode me escrever o que você quer\?/);
+  assert.equal(gerarRelatorio(atendimentoRepository.listar()).aguardandoHumano, 0);
+});
+
+test("mensagem vazia pede esclarecimento; cliente vazio continua rejeitado", async () => {
+  atendimentoRepository.limpar();
+  const a = await processarMensagem({ cliente: "Maria Silva", texto: "   " });
+  assert.equal(a.status, "aguardando_resposta");
+  assert.match(a.respostaSugerida, /Pode me escrever/);
+  await assert.rejects(() => processarMensagem({ cliente: "", texto: "Quero agendar às 9h" }));
+});
+
+test("emoji acompanhado de texto segue o fluxo normal", async () => {
+  assert.equal(mensagemSemTextoUtil("👍 confirmo"), false);
+  assert.equal(mensagemSemTextoUtil("quero agendar às 9h 😀"), false);
+  atendimentoRepository.limpar();
+  const a = await processarMensagem({ cliente: "Maria Silva", texto: "👍 confirmo, estarei aí" });
+  assert.equal(a.intencao, "confirmacao");
+  assert.equal(a.status, "confirmado");
 });
