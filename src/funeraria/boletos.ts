@@ -33,7 +33,9 @@ export type IntencaoBoleto =
   | "baixa_especifica"
   | "pagamento_duplicado"
   | "vencimento_antigo"
-  | "nao_reconheco";
+  | "nao_reconheco"
+  | "entrega_carne"
+  | "segunda_via";
 
 export interface RespostaBoleto {
   intencao: IntencaoBoleto;
@@ -131,6 +133,24 @@ const RESPOSTAS: Record<IntencaoBoleto, RespostaBoleto> = {
       `qual pagar, chama nossa equipe aqui ou no plantão 24 horas, ${WHATSAPP_PLANTAO}, ` +
       "antes de pagar, que a gente confere com você.",
   },
+  entrega_carne: {
+    intencao: "entrega_carne",
+    escalarHumano: false,
+    resposta:
+      "Estamos organizando a entrega dos carnês de 2027 e vamos avisar aqui no " +
+      "WhatsApp quando o seu estiver pronto para retirar ou receber. Enquanto isso, " +
+      "você não precisa esperar o carnê para pagar: pode pagar pelo aplicativo do " +
+      "banco, é o mesmo boleto registrado em nome de " + BENEFICIARIO_BOLETO + ". " +
+      COMO_PAGAR,
+  },
+  segunda_via: {
+    intencao: "segunda_via",
+    escalarHumano: true,
+    resposta:
+      "Para emitir uma segunda via do boleto, já passei seu caso para nossa equipe, " +
+      "que confere e te manda por aqui. Não precisa pagar nada enquanto a equipe " +
+      "não te passar a segunda via certinha.",
+  },
   nao_reconheco: {
     intencao: "nao_reconheco",
     escalarHumano: true,
@@ -208,6 +228,24 @@ const PADROES: Array<{ intencao: IntencaoBoleto; padroes: RegExp[] }> = [
     padroes: [
       /\b(posso|da pra|consigo) pagar (pelo|no) (aplicativo|app|banco|celular)\b/,
       /\bpagar (pelo|no) (aplicativo|app)\b/,
+    ],
+  },
+  {
+    intencao: "entrega_carne",
+    padroes: [
+      /\b(quando|qnd|que dia) (voces )?(vao |vam )?(entregar|entrega|entregam) o carne\b/,
+      /\bentrega do carne\b/,
+      /\b(carne|carnet) (novo )?(chega|vem|fica pronto|quando)\b/,
+      /\b(pegar|retirar|buscar) o carne\b/,
+      /\bcade o (meu )?carne\b/,
+    ],
+  },
+  {
+    intencao: "segunda_via",
+    padroes: [
+      /\bsegunda via\b/,
+      /\b(perdi|extraviei) (o |meu )?(boleto|carne)\b/,
+      /\bboleto (novo|de novo|outra vez)\b.*\b(manda|envia|preciso)\b/,
     ],
   },
   {

@@ -39,6 +39,12 @@
  *   aplicativo ou pelo carnê uma vez só, comprovante no WhatsApp para a
  *   baixa; pagamento duplicado, baixa específica e boleto não
  *   reconhecido escalam para a equipe, sem confirmar baixa sem sistema;
+ * - dúvidas gerais da funerária (planos, convênios, endereços, plantão,
+ *   assinatura, pagamento, troca/cancelamento) são respondidas em
+ *   duvidas.ts, inclusive no meio da coleta, retomando a pergunta
+ *   aberta; assunto claramente sem relação com a funerária é cortado
+ *   educadamente, sem responder o assunto estranho (pedido do Paulo em
+ *   01/01/2027). Mensagem ambígua continua escalando como não entendida;
  * - tabela final aprovada em 30/12/2026: preços atuais (Essencial R$ 35,
  *   Familiar R$ 59,90, Premium R$ 89,90), benefícios antigos restaurados
  *   e SEM idade máxima; carência de 90 dias para morte natural e cobertura
@@ -46,6 +52,11 @@
  */
 import { pediuFalarComHumano } from "../services/classificadorService";
 import { responderDuvidaBoleto } from "./boletos";
+import {
+  assuntoForaDaFuneraria,
+  responderDuvidaFuneraria,
+  RESPOSTA_FORA_DE_ASSUNTO,
+} from "./duvidas";
 import { EnviadorSimulado, EnviadorWhatsApp } from "../whatsapp/enviador";
 import {
   montarPayloadAssinatura,
@@ -247,7 +258,8 @@ export type MotivoEscalacao =
   | "pedido_humano"
   | "reclamacao"
   | "nao_entendido"
-  | "pagamento_boleto";
+  | "pagamento_boleto"
+  | "atendimento_equipe";
 
 export interface RespostaFuneraria {
   resposta: string;
@@ -310,6 +322,14 @@ function planoCitado(t: string): PlanoFuneraria | undefined {
  * aqui o estado fica em memória, só para teste/demonstração.
  */
 const CONFIRMACAO = /^(sim|confirmo|confirmado|pode|isso|certo|ok)[\s!.]*$/;
+
+/** Pergunta de verdade (com "?" ou palavra de dúvida), não resposta da coleta. */
+function parecePergunta(texto: string, t: string): boolean {
+  return (
+    texto.includes("?") ||
+    /^(como|qual|quais|quanto|quantos|quantas|onde|quando|posso|tem|da pra|e verdade|voces|o plano|esse plano)\b/.test(t)
+  );
+}
 
 export class AtendimentoFuneraria {
   estado: EstadoConversa = "inicio";
@@ -383,6 +403,38 @@ export class AtendimentoFuneraria {
       };
     }
 
+    // Dúvida geral da funerária no meio da coleta/confirmação: responde
+    // e retoma a pergunta aberta, sem avançar nem cancelar a assinatura.
+    // Só entra se parecer pergunta — nome, cidade e forma de pagamento
+    // da coleta não são capturados. Troca/cancelamento de plano atual
+    // escala para a equipe conferir.
+    if (this.estado === "coletando" || this.estado === "aguardando_confirmacao") {
+      if (assuntoForaDaFuneraria(texto)) {
+        return {
+          estado: this.estado,
+          escalado: false,
+          resposta: RESPOSTA_FORA_DE_ASSUNTO + this.retomarConversa(),
+        };
+      }
+      const duvida = parecePergunta(texto, t) ? responderDuvidaFuneraria(texto) : null;
+      if (duvida) {
+        if (duvida.escalarHumano) {
+          this.estado = "escalado_humano";
+          return {
+            estado: this.estado,
+            escalado: true,
+            motivoEscalacao: "atendimento_equipe",
+            resposta: duvida.resposta,
+          };
+        }
+        return {
+          estado: this.estado,
+          escalado: false,
+          resposta: duvida.resposta + this.retomarConversa(),
+        };
+      }
+    }
+
     if (this.estado === "aguardando_confirmacao") return this.confirmar(t);
     if (this.estado === "coletando") return this.coletar(texto, t);
     if (this.estado === "concluido_teste" && CONFIRMACAO.test(t) && this.ultimoPayloadSistema) {
@@ -439,30 +491,24 @@ export class AtendimentoFuneraria {
         `Olá! Aqui é da ${EMPRESA_FUNERARIA.nome}. Posso te explicar nossos planos, tirar dúvidas ou te ajudar a assinar por aqui mesmo. Como posso ajudar?`
       );
     }
-    if (/\b(convenio|convenios|desconto|clube de beneficios|parceiro|parceiros|carteirinha)\b/.test(t)) {
-      return responder(
-        `${EMPRESA_FUNERARIA.convenios} Quer que eu te explique os planos que dão direito à carteirinha?`
-      );
+    // Dúvida geral da funerária: planos, convênios, endereços, plantão,
+    // assinatura, pagamento, troca/cancelamento (duvidas.ts). Vem antes
+    // do início da coleta para "dá pra assinar pelo site?" ser respondida
+    // como dúvida, e não virar coleta; "quero assinar o Essencial" não
+    // casa com nenhum tema e segue para a assinatura normalmente.
+    const duvida = responderDuvidaFuneraria(t);
+    if (duvida) {
+      if (duvida.escalarHumano) {
+        this.estado = "escalado_humano";
+        return {
+          estado: this.estado,
+          escalado: true,
+          motivoEscalacao: "atendimento_equipe",
+          resposta: duvida.resposta,
+        };
+      }
+      return responder(duvida.resposta);
     }
-    if (/\b(carencia|quando comeca|quando vale|morte natural|acidente)\b/.test(t)) {
-      return responder(EMPRESA_FUNERARIA.carencia);
-    }
-    if (/\b(como paga|como pago|pagamento|boleto|pix|mensalidade)\b/.test(t) && !/\b(assinar|quero|contratar)\b/.test(t)) {
-      return responder(EMPRESA_FUNERARIA.pagamento);
-    }
-    if (/\b(dependente|dependentes|quantas pessoas|familia toda)\b/.test(t) && !/\b(assinar|quero|contratar)\b/.test(t)) {
-      return responder(
-        "Depende do plano: o Essencial cobre o titular + até 3 dependentes, o Familiar + até 5 e o Premium + até 8, incluindo sogros/agregados no Premium. " +
-          "Quer assinar algum deles? É só me dizer qual."
-      );
-    }
-    if (/\b(endereco|onde fica|unidade|unidades|telefone|plantao)\b/.test(t)) {
-      return responder(
-        `Temos duas unidades: ${EMPRESA_FUNERARIA.unidades.join("; ")}. ` +
-          `Nosso plantão é 24 horas, todos os dias, no WhatsApp ${EMPRESA_FUNERARIA.whatsappPlantao}.`
-      );
-    }
-
     const plano = planoCitado(t);
     if (/\b(assinar|contratar|quero o plano|quero um plano|fazer o plano|fechar)\b/.test(t) || (plano && /\b(quero|esse|vou de)\b/.test(t))) {
       this.estado = "coletando";
@@ -480,6 +526,12 @@ export class AtendimentoFuneraria {
     }
     if (plano || /\b(plano|planos|preco|quanto custa|valor|valores)\b/.test(t)) {
       return responder(textoPlanos());
+    }
+
+    // Assunto claramente sem relação com a funerária: corta
+    // educadamente e volta para os temas dela, sem escalar.
+    if (assuntoForaDaFuneraria(t)) {
+      return responder(RESPOSTA_FORA_DE_ASSUNTO);
     }
 
     // Não entendeu: escala em vez de responder no chute.
