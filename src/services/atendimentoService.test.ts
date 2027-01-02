@@ -56,6 +56,42 @@ test("extrairHorario ignora horário inválido", () => {
   assert.equal(extrairHorario("sem horário"), undefined);
 });
 
+test("extrairHorario entende período do dia como cliente escreve no WhatsApp", () => {
+  assert.equal(extrairHorario("pode ser amanhã às 3 da tarde?"), "15:00");
+  assert.equal(extrairHorario("quero marcar 8 da manhã"), "08:00");
+  assert.equal(extrairHorario("consigo só 7 da noite"), "19:00");
+  assert.equal(extrairHorario("duas e meia da tarde tá bom"), "14:30");
+  assert.equal(extrairHorario("uma da tarde"), "13:00");
+  assert.equal(extrairHorario("3 e meia da tarde"), "15:30");
+  assert.equal(extrairHorario("pode ser meio-dia"), "12:00");
+  assert.equal(extrairHorario("só meia-noite"), "00:00");
+  assert.equal(extrairHorario("15h da tarde"), "15:00");
+  // Hora solta sem período é ambígua (3h ou 15h?): não chuta.
+  assert.equal(extrairHorario("pode ser às 3?"), undefined);
+  assert.equal(extrairHorario("às 15 da manhã"), undefined);
+});
+
+test("extrairHorario vale a primeira menção e cumprimento não vira horário", () => {
+  assert.equal(extrairHorario("Boa tarde, quero agendar às 14h"), "14:00");
+  assert.equal(extrairHorario("pode ser 3 da tarde ou 16h"), "15:00");
+  assert.equal(extrairHorario("às 25h não, às 14h"), "14:00");
+});
+
+test("agendamento com período do dia agenda e respeita o expediente", () => {
+  const dentro = classificarPorRegras("Quero agendar sábado às 3 da tarde", QUARTA);
+  assert.equal(dentro.horarioSugerido, "15:00");
+  const rDentro = respostaPara(dentro, "Maria Silva", barbearia);
+  assert.equal(rDentro.status, "agendado");
+  assert.match(rDentro.resposta, /15:00/);
+
+  // Sábado a barbearia fecha às 17h: 6 da tarde (18h) não confirma.
+  const fora = classificarPorRegras("Quero agendar sábado às 6 da tarde", QUARTA);
+  assert.equal(fora.horarioSugerido, "18:00");
+  const rFora = respostaPara(fora, "Maria Silva", barbearia);
+  assert.equal(rFora.status, "aguardando_resposta");
+  assert.match(rFora.resposta, /no sábado atendemos das 8h às 17h/);
+});
+
 test("reclamação é escalada para humano", () => {
   const r = respostaPara({ intencao: "reclamacao", confianca: 0.9, fonte: "regras" }, "Maria Silva");
   assert.equal(r.status, "escalado_humano");

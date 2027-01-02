@@ -8,13 +8,68 @@ const REGRAS: Array<{ intencao: Intencao; termos: string[] }> = [
   { intencao: "reclamacao", termos: ["reclamação", "reclamacao", "problema", "não funcionou", "nao funcionou", "atrasou", "péssimo", "pessimo"] },
 ];
 
+const HORAS_POR_EXTENSO: Record<string, number> = {
+  uma: 1, um: 1, duas: 2, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6,
+  sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12,
+};
+
+/** Hora citada com período do dia ("3 da tarde") na escala de 24h; `undefined` se não fecha. */
+function converterPeriodo(hora: number, periodo: string): number | undefined {
+  if (hora < 1 || hora > 23) return undefined;
+  if (periodo === "manha") {
+    if (hora > 12) return undefined; // "15 da manhã" não é horário, é erro de digitação
+    return hora === 12 ? 0 : hora;
+  }
+  if (periodo === "noite" && hora === 12) return 0; // "12 da noite" é meia-noite
+  return hora < 12 ? hora + 12 : hora; // tarde/noite: 3 vira 15; "15h da tarde" já vem em 24h
+}
+
+/**
+ * Horário pedido na mensagem: formato clássico ("14h30", "14:30", "9h") e o
+ * jeito que cliente escreve no WhatsApp ("3 da tarde", "duas e meia da
+ * tarde", "7 da noite", "meio-dia", "meia-noite"). Sem período nem "h", hora
+ * solta ("às 3") continua de fora: é ambígua entre manhã e tarde, e o agente
+ * perguntar de novo é melhor que agendar 12h errado. Vale a primeira menção
+ * válida; horário inválido ("25h") é ignorado sem esconder um válido depois.
+ */
 export function extrairHorario(texto: string): string | undefined {
-  const m = texto.toLowerCase().match(/(\d{1,2})\s*(?:h|:)(\d{2})?/);
-  if (!m) return undefined;
-  const hora = m[1].padStart(2, "0");
-  const minuto = (m[2] ?? "00").padStart(2, "0");
-  if (Number(hora) > 23 || Number(minuto) > 59) return undefined;
-  return `${hora}:${minuto}`;
+  const t = semAcentos(texto.toLowerCase());
+  const candidatos: Array<{ indice: number; prioridade: number; horario: string }> = [];
+  const registrar = (indice: number, prioridade: number, hora: number, minuto: number): void => {
+    if (hora > 23 || minuto > 59) return;
+    candidatos.push({
+      indice,
+      prioridade,
+      horario: `${String(hora).padStart(2, "0")}:${String(minuto).padStart(2, "0")}`,
+    });
+  };
+
+  for (const m of t.matchAll(/\bmeio[-\s]dia\b/g)) registrar(m.index, 0, 12, 0);
+  for (const m of t.matchAll(/\bmeia[-\s]noite\b/g)) registrar(m.index, 0, 0, 0);
+
+  // Número com período: "3 da tarde", "3h30 da tarde", "3 e meia da tarde".
+  const numericoPeriodo =
+    /(?<!\d)(\d{1,2})(?:\s*[:h]\s*(\d{2}))?(\s+e\s+meia)?\s+(?:da|de)\s+(manha|tarde|noite)\b/g;
+  for (const m of t.matchAll(numericoPeriodo)) {
+    const hora = converterPeriodo(Number(m[1]), m[4]);
+    if (hora !== undefined) registrar(m.index, 0, hora, m[2] ? Number(m[2]) : m[3] ? 30 : 0);
+  }
+  // Hora por extenso com período: "duas e meia da tarde", "uma da tarde".
+  const extensoPeriodo =
+    /\b(uma|um|duas|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)(\s+e\s+meia)?\s+(?:da|de)\s+(manha|tarde|noite)\b/g;
+  for (const m of t.matchAll(extensoPeriodo)) {
+    const hora = converterPeriodo(HORAS_POR_EXTENSO[m[1]], m[3]);
+    if (hora !== undefined) registrar(m.index, 0, hora, m[2] ? 30 : 0);
+  }
+  // Formato clássico; (?<!\d)/(?!\d) evitam ler pedaço de número maior ("100h").
+  for (const m of t.matchAll(/(?<!\d)(\d{1,2})\s*(?:h|:)\s*(\d{1,2})?(?!\d)/g)) {
+    registrar(m.index, 1, Number(m[1]), m[2] ? Number(m[2].padStart(2, "0")) : 0);
+  }
+
+  // Primeira menção vence; no mesmo ponto, período ("3h da tarde") vence o
+  // formato clássico que leria só o "3h".
+  candidatos.sort((a, b) => a.indice - b.indice || a.prioridade - b.prioridade);
+  return candidatos[0]?.horario;
 }
 
 function semAcentos(texto: string): string {
